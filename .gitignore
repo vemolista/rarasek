@@ -10,3 +10,8 @@ devenv.local.yaml
 
 # pre-commit
 .pre-commit-config.yaml
+.DS_Store
+
+.rarasek/
+
+tmp/
