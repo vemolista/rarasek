@@ -1,0 +1,18 @@
+name = "rarasek"
+version = "0.1.0"
+
+description = "Mutation testing library for Gleam"
+licences = ["MIT"]
+repository = { type = "tangled", user = "tomas.tngl.sh", repo = "rarasek" }
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+glance = ">= 7.0.0 and < 8.0.0"
+tom = ">= 2.1.0 and < 3.0.0"
+envoy = ">= 1.2.0 and < 2.0.0"
+shellout = ">= 1.8.0 and < 2.0.0"
+simplifile = ">= 2.7.0 and < 3.0.0"
+argv = ">= 1.1.0 and < 2.0.0"
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
