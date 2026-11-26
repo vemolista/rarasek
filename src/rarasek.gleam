@@ -323,7 +323,9 @@ pub fn mutate_one(project_root: String, mutant: Mutant) -> MutationOutcome {
   let assert Ok(_) =
     simplifile.write(to: mutant.source_file.path, contents: mutated)
 
-  case shellout.command("gleam", with: ["check"], in: project_root, opt: []) {
+  let outcome = case
+    shellout.command("gleam", with: ["check"], in: project_root, opt: [])
+  {
     Error(_) -> Unviable(mutant)
     Ok(_) -> {
       case
@@ -340,6 +342,14 @@ pub fn mutate_one(project_root: String, mutant: Mutant) -> MutationOutcome {
       }
     }
   }
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: mutant.source_file.path,
+      contents: mutant.source_file.content,
+    )
+
+  outcome
 }
 
 pub fn report(outcomes: List(MutationOutcome)) -> String {
