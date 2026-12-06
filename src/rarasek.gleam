@@ -11,20 +11,102 @@
 //   revert mutation
 //
 // Report results
+//
+// todo:
+// - implement more mutations
+// - improve output
+// - running on a diff
+// - running against a baseline
+// - docs
+// - hex release process
 
 import argv
 import filepath
 import glance
 import gleam/bit_array
+import gleam/dict.{type Dict}
 import gleam/int
 import gleam/io
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import glint
 import shellout
 import simplifile
+import tom
+
+pub type RarasekError {
+  CannotFindProjectRoot(reason: simplifile.FileError)
+  CannotReadProjectFile(path: String, reason: simplifile.FileError)
+  CannotParseToml(path: String, reason: tom.ParseError)
+  CannotFindProjectDirectory(path: String)
+  CannotCheckProjectDirectory(path: String, reason: simplifile.FileError)
+  CannotSetupMutationProject(
+    target_directory: String,
+    reason: simplifile.FileError,
+    detail: String,
+  )
+  CannotRewritePathDependencies(reason: simplifile.FileError)
+  CannotWriteRewrittenPathDependencies(
+    path: String,
+    reason: simplifile.FileError,
+  )
+  CannotRunBaselineTests(error_code: Int, output: String)
+  CannotCollectGleamSourceFiles(reason: simplifile.FileError)
+  CannotReadGleamSourceFiles(reason: simplifile.FileError)
+}
+
+fn error_to_string(error: RarasekError) -> String {
+  case error {
+    CannotFindProjectRoot(reason:) ->
+      "Could not find the project root: " <> simplifile.describe_error(reason)
+    CannotReadProjectFile(path:, reason:) ->
+      "Could not read " <> path <> ": " <> simplifile.describe_error(reason)
+    CannotParseToml(path:, reason:) ->
+      "Could not parse " <> path <> ": " <> parse_error_to_string(reason)
+    CannotFindProjectDirectory(path:) ->
+      "Could not find the project directory " <> path
+    CannotCheckProjectDirectory(path:, reason:) ->
+      "Could not check the project directory "
+      <> path
+      <> ": "
+      <> simplifile.describe_error(reason)
+    CannotSetupMutationProject(target_directory:, reason:, detail:) ->
+      "Could not set up the mutation project in "
+      <> target_directory
+      <> ": "
+      <> simplifile.describe_error(reason)
+      <> " ("
+      <> detail
+      <> ")"
+    CannotRewritePathDependencies(reason:) ->
+      "Could not rewrite path dependencies: "
+      <> simplifile.describe_error(reason)
+    CannotWriteRewrittenPathDependencies(path:, reason:) ->
+      "Could not write " <> path <> ": " <> simplifile.describe_error(reason)
+    CannotRunBaselineTests(error_code:, output:) ->
+      "Baseline tests failed with exit code "
+      <> int.to_string(error_code)
+      <> ":\n"
+      <> output
+    CannotCollectGleamSourceFiles(reason:) ->
+      "Could not collect the Gleam source files: "
+      <> simplifile.describe_error(reason)
+    CannotReadGleamSourceFiles(reason:) ->
+      "Could not read the Gleam source files: "
+      <> simplifile.describe_error(reason)
+  }
+}
+
+fn parse_error_to_string(error: tom.ParseError) -> String {
+  case error {
+    tom.Unexpected(got:, expected:) ->
+      "unexpected " <> got <> ", expected " <> expected
+    tom.KeyAlreadyInUse(key:) ->
+      "key " <> string.join(key, ".") <> " is already in use"
+  }
+}
 
 pub fn main() -> Nil {
   let args = argv.load().arguments
@@ -45,28 +127,311 @@ fn command_rarasek() -> glint.Command(Nil) {
   use _, _, _ <- glint.command()
 
   let res = {
-    // TODO: do not assume running from root
-    use _ <- result.try(copy_project(".") |> result.map_error(fn(_) { todo }))
-    use files <- result.try(
-      gather_gleam_files("./.rarasek") |> result.map_error(fn(_) { todo }),
+    use root <- result.try(
+      find_root()
+      |> result.map_error(fn(reason) { CannotFindProjectRoot(reason:) }),
+    )
+
+    let copy_path = filepath.join(root, ".rarasek")
+
+    use project <- result.try(load_project(root))
+
+    use _ <- result.try(setup_mutation_project(root))
+
+    use #(gleam_toml, manifest_toml) <- result.try(
+      rewrite_relative_dependencies(project:, target: copy_path),
+    )
+
+    use _ <- result.try(write_rewritten_file(
+      path: filepath.join(copy_path, "gleam.toml"),
+      contents: gleam_toml,
+    ))
+
+    use _ <- result.try(write_rewritten_file(
+      path: filepath.join(copy_path, "manifest.toml"),
+      contents: manifest_toml,
+    ))
+
+    // Confirm that the test suite will pass before any mutations
+    use _ <- result.try(
+      shellout.command(run: "gleam", with: ["test"], in: copy_path, opt: [])
+      |> result.map_error(fn(error) {
+        let #(error_code, output) = error
+        CannotRunBaselineTests(error_code:, output:)
+      }),
+    )
+
+    use file_paths <- result.try(
+      gather_gleam_files(filepath.join(copy_path, "/src"))
+      |> result.map_error(fn(reason) { CannotCollectGleamSourceFiles(reason:) }),
+    )
+
+    use source_files <- result.try(
+      list.try_map(over: file_paths, with: fn(file) {
+        case simplifile.read(file) {
+          Ok(content) -> Ok(SourceFile(path: file, content:))
+          Error(err) -> Error(err)
+        }
+      })
+      |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) }),
     )
 
     let mutants =
-      list.fold(over: files, from: [], with: fn(acc, file) {
-        let assert Ok(content) = simplifile.read(file)
-        let mutants = find_mutants(in: SourceFile(file, content))
-        list.prepend(acc, mutants)
+      list.fold(over: source_files, from: [], with: fn(acc, file) {
+        list.prepend(acc, find_mutants(in: file))
       })
-      |> list.flatten
+      |> list.flat_map(with: fn(mutants) {
+        // TODO: log that a source file could not be parsed and no mutants were generated
+        result.unwrap(mutants, or: [])
+      })
 
-    let outcomes = mutate("./.rarasek", mutants)
+    let outcomes = mutate(copy_path, mutants)
 
     Ok(report(outcomes))
   }
 
   case res {
     Ok(v) -> io.println(v)
-    Error(_) -> todo
+    Error(error) -> io.println(error_to_string(error))
+  }
+}
+
+pub opaque type Project {
+  Project(
+    root: String,
+    gleam_toml_path: String,
+    gleam_toml: ParsedToml,
+    manifest_toml_path: String,
+    manifest_toml: ParsedToml,
+  )
+}
+
+pub opaque type ParsedToml {
+  ParsedToml(source: String, content: Dict(String, tom.Toml))
+}
+
+/// Loads and validates the Gleam project rooted at `root`.
+///
+/// The project must contain `gleam.toml` and `manifest.toml` with valid TOML,
+/// as well as the `src` and `test` directories.
+pub fn load_project(root: String) -> Result(Project, RarasekError) {
+  let gleam_toml_path = filepath.join(root, "gleam.toml")
+  let manifest_toml_path = filepath.join(root, "manifest.toml")
+
+  use gleam_toml <- result.try(read_project_file(gleam_toml_path))
+  use gleam_toml <- result.try(parse_toml(
+    path: gleam_toml_path,
+    content: gleam_toml,
+  ))
+
+  use manifest_toml <- result.try(read_project_file(manifest_toml_path))
+  use manifest_toml <- result.try(parse_toml(
+    path: manifest_toml_path,
+    content: manifest_toml,
+  ))
+
+  use _ <- result.try(require_project_directory(filepath.join(root, "src")))
+  use _ <- result.try(require_project_directory(filepath.join(root, "test")))
+
+  Ok(Project(
+    root:,
+    gleam_toml_path:,
+    gleam_toml:,
+    manifest_toml_path:,
+    manifest_toml:,
+  ))
+}
+
+fn read_project_file(path: String) -> Result(String, RarasekError) {
+  simplifile.read(path)
+  |> result.map_error(fn(reason) { CannotReadProjectFile(path:, reason:) })
+}
+
+fn parse_toml(
+  path path: String,
+  content content: String,
+) -> Result(ParsedToml, RarasekError) {
+  use parsed <- result.try(
+    tom.parse(content)
+    |> result.map_error(fn(reason) { CannotParseToml(path:, reason:) }),
+  )
+
+  Ok(ParsedToml(source: content, content: parsed))
+}
+
+fn require_project_directory(path: String) -> Result(Nil, RarasekError) {
+  use is_directory <- result.try(
+    simplifile.is_directory(path)
+    |> result.map_error(fn(reason) {
+      CannotCheckProjectDirectory(path:, reason:)
+    }),
+  )
+
+  case is_directory {
+    True -> Ok(Nil)
+    False -> Error(CannotFindProjectDirectory(path:))
+  }
+}
+
+/// Rewrites every local path dependency in `gleam.toml` and `manifest.toml` so
+/// that it still points to the same package after the project has been copied
+/// into `copy_path`.
+///
+/// Returns the rewritten `gleam.toml` and `manifest.toml` contents.
+pub fn rewrite_relative_dependencies(
+  project project: Project,
+  target copy_path: String,
+) -> Result(#(String, String), RarasekError) {
+  use gleam_toml <- result.try(rewrite_path_dependencies(
+    content: project.gleam_toml,
+    find_path_dependencies: find_gleam_toml_path_dependencies,
+    root: project.root,
+    target: copy_path,
+  ))
+
+  use manifest_toml <- result.try(rewrite_path_dependencies(
+    content: project.manifest_toml,
+    find_path_dependencies: find_manifest_toml_path_dependencies,
+    root: project.root,
+    target: copy_path,
+  ))
+
+  Ok(#(gleam_toml, manifest_toml))
+}
+
+fn rewrite_path_dependencies(
+  content content: ParsedToml,
+  find_path_dependencies find_path_dependencies: fn(ParsedToml) -> List(String),
+  root root: String,
+  target copy_path: String,
+) -> Result(String, RarasekError) {
+  list.try_fold(
+    over: find_path_dependencies(content),
+    from: content.source,
+    with: fn(rewritten, path) {
+      let dependency_root = case filepath.is_absolute(path) {
+        True -> path
+        False -> filepath.join(root, path)
+      }
+
+      use new_path <- result.try(get_path(from: copy_path, to: dependency_root))
+
+      Ok(
+        rewritten
+        |> string.replace("\"" <> path <> "\"", "\"" <> new_path <> "\"")
+        |> string.replace("'" <> path <> "'", "'" <> new_path <> "'"),
+      )
+    },
+  )
+  |> result.map_error(fn(reason) { CannotRewritePathDependencies(reason:) })
+}
+
+fn find_gleam_toml_path_dependencies(parsed: ParsedToml) -> List(String) {
+  let parsed = parsed.content
+  let dependencies =
+    tom.get_table(parsed, ["dependencies"])
+    |> result.unwrap(dict.new())
+
+  let dev_dependencies =
+    tom.get_table(parsed, ["dev_dependencies"])
+    |> result.unwrap(dict.new())
+
+  [dependencies, dev_dependencies]
+  |> list.flat_map(dict.values)
+  |> list.filter_map(dependency_path)
+  |> list.unique
+}
+
+fn find_manifest_toml_path_dependencies(parsed: ParsedToml) -> List(String) {
+  let parsed = parsed.content
+  let packages =
+    tom.get_array(parsed, ["packages"])
+    |> result.unwrap([])
+
+  let requirements =
+    tom.get_table(parsed, ["requirements"])
+    |> result.unwrap(dict.new())
+
+  list.append(packages, dict.values(requirements))
+  |> list.filter_map(dependency_path)
+  |> list.unique
+}
+
+/// Returns the `path` of a local dependency.
+///
+/// This works for dependency entries in both `gleam.toml` and entries in
+/// `manifest.toml`.
+fn dependency_path(dependency: tom.Toml) -> Result(String, Nil) {
+  let fields = case dependency {
+    tom.Table(fields) | tom.InlineTable(fields) -> fields
+    _ -> dict.new()
+  }
+
+  case dict.get(fields, "path") {
+    Ok(tom.String(path)) -> Ok(path)
+    _ -> Error(Nil)
+  }
+}
+
+fn write_rewritten_file(
+  path path: String,
+  contents contents: String,
+) -> Result(Nil, RarasekError) {
+  simplifile.write(to: path, contents:)
+  |> result.map_error(fn(reason) {
+    CannotWriteRewrittenPathDependencies(path:, reason:)
+  })
+}
+
+fn get_path(
+  from start: String,
+  to target: String,
+) -> Result(String, simplifile.FileError) {
+  use start <- result.try(simplifile.resolve(start))
+  use target <- result.try(simplifile.resolve(target))
+
+  let #(up, down) =
+    split_at_common_root(filepath.split(start), filepath.split(target))
+
+  case up, down {
+    [], [] -> Ok(".")
+    _, _ ->
+      up
+      |> list.map(fn(_) { ".." })
+      |> list.append(down)
+      |> string.join("/")
+      |> Ok
+  }
+}
+
+fn split_at_common_root(
+  start: List(String),
+  target: List(String),
+) -> #(List(String), List(String)) {
+  case start, target {
+    [a, ..start], [b, ..target] if a == b -> split_at_common_root(start, target)
+    _, _ -> #(start, target)
+  }
+}
+
+// Returns the path to the project's root.
+//
+// > ⚠️ This assumes that this is only ever run inside a Gleam's project and
+// > sooner or later it will reach a `gleam.toml` file.
+// > Otherwise this will end up in an infinite loop, I think.
+//
+// Credit: birdie by giacomocavalieri
+// https://github.com/giacomocavalieri/birdie/blob/4523e5760d227706af1639d3deb6c80fff4b8c3f/src/birdie/internal/project.gleam#L6-L23
+fn find_root() -> Result(String, simplifile.FileError) {
+  do_find_root(".")
+}
+
+fn do_find_root(path: String) -> Result(String, simplifile.FileError) {
+  let manifest = filepath.join(path, "gleam.toml")
+  case simplifile.is_file(manifest) {
+    Ok(True) -> Ok(path)
+    Ok(False) -> do_find_root(filepath.join(path, ".."))
+    Error(reason) -> Error(reason)
   }
 }
 
@@ -86,47 +451,106 @@ pub fn replace_at(
 
 /// Given a root directory, returns a list of all gleam files in
 /// children directories
-pub fn gather_gleam_files(root_directory: String) -> Result(List(String), Nil) {
-  case simplifile.get_files(in: root_directory) {
-    Ok(files) -> {
-      let gleam_files =
-        list.filter(files, keeping: fn(file) {
-          case filepath.extension(file) {
-            Ok(extension) -> extension == "gleam"
-            Error(_) -> False
-          }
-        })
+pub fn gather_gleam_files(
+  root_directory: String,
+) -> Result(List(String), simplifile.FileError) {
+  use files <- result.try(simplifile.get_files(in: root_directory))
 
-      Ok(gleam_files)
-    }
-    Error(_) -> Error(Nil)
-  }
+  let gleam_files =
+    list.filter(files, keeping: fn(file) {
+      case filepath.extension(file) {
+        Ok(extension) -> extension == "gleam"
+        Error(_) -> False
+      }
+    })
+
+  Ok(gleam_files)
 }
 
-pub fn copy_project(root_directory: String) {
-  let target_dir = root_directory <> "/.rarasek"
-  let _ = simplifile.create_directory(target_dir)
+pub fn setup_mutation_project(
+  root_directory: String,
+) -> Result(Nil, RarasekError) {
+  let target_dir = filepath.join(root_directory, ".rarasek")
 
-  let _ =
+  // TODO: Probably can be smarter here rather than throwing the whole dir away?
+  use _ <- result.try(case simplifile.delete(target_dir) {
+    Ok(_) | Error(simplifile.Enoent) -> Ok(Nil)
+    Error(err) ->
+      Error(CannotSetupMutationProject(
+        target_dir,
+        reason: err,
+        detail: "Cannot delete stale .rarasek folder",
+      ))
+  })
+
+  use _ <- result.try(
+    simplifile.create_directory_all(target_dir)
+    |> result.map_error(with: fn(err) {
+      CannotSetupMutationProject(
+        target_dir,
+        reason: err,
+        detail: "Cannot create target directory",
+      )
+    }),
+  )
+
+  use _ <- result.try(
     simplifile.copy_directory(
-      at: root_directory <> "/src",
-      to: target_dir <> "/src",
+      at: filepath.join(root_directory, "src"),
+      to: filepath.join(target_dir, "src"),
     )
-  let _ =
+    |> result.map_error(with: fn(err) {
+      CannotSetupMutationProject(
+        target_dir,
+        reason: err,
+        detail: "Cannot copy source directory",
+      )
+    }),
+  )
+
+  use _ <- result.try(
     simplifile.copy_directory(
-      at: root_directory <> "/test",
-      to: target_dir <> "/test",
+      at: filepath.join(root_directory, "test"),
+      to: filepath.join(target_dir, "test"),
     )
-  let _ =
+    |> result.map_error(with: fn(err) {
+      CannotSetupMutationProject(
+        target_dir,
+        reason: err,
+        detail: "Cannot copy test directory",
+      )
+    }),
+  )
+
+  use _ <- result.try(
     simplifile.copy_file(
-      at: root_directory <> "/gleam.toml",
-      to: target_dir <> "/gleam.toml",
+      at: filepath.join(root_directory, "gleam.toml"),
+      to: filepath.join(target_dir, "gleam.toml"),
     )
-  let _ =
+    |> result.map_error(with: fn(err) {
+      CannotSetupMutationProject(
+        target_dir,
+        reason: err,
+        detail: "Cannot copy gleam.toml",
+      )
+    }),
+  )
+
+  use _ <- result.try(
     simplifile.copy_file(
-      at: root_directory <> "/manifest.toml",
-      to: target_dir <> "/manifest.toml",
+      at: filepath.join(root_directory, "manifest.toml"),
+      to: filepath.join(target_dir, "manifest.toml"),
     )
+    |> result.map_error(with: fn(err) {
+      CannotSetupMutationProject(
+        target_dir,
+        reason: err,
+        detail: "Cannot copy manifest.toml",
+      )
+    }),
+  )
+
+  Ok(Nil)
 }
 
 pub type Mutant {
@@ -144,6 +568,16 @@ pub type Mutation {
 pub type BinaryOperator {
   Add(NumberKind)
   Subtract(NumberKind)
+  Multiply(NumberKind)
+  Divide(NumberKind)
+  LessThan(NumberKind)
+  LessThanOrEqual(NumberKind)
+  GreaterThan(NumberKind)
+  GreaterThanOrEqual(NumberKind)
+  And
+  Or
+  Equal
+  NotEqual
 }
 
 pub type NumberKind {
@@ -164,6 +598,29 @@ fn binary_operator_to_string(operator: BinaryOperator) -> String {
 
     Subtract(IntKind) -> "-"
     Subtract(FloatKind) -> "-."
+
+    Multiply(IntKind) -> "*"
+    Multiply(FloatKind) -> "*."
+
+    Divide(IntKind) -> "/"
+    Divide(FloatKind) -> "/."
+
+    LessThan(IntKind) -> "<"
+    LessThan(FloatKind) -> "<."
+
+    LessThanOrEqual(IntKind) -> "<="
+    LessThanOrEqual(FloatKind) -> "<=."
+
+    GreaterThan(IntKind) -> ">"
+    GreaterThan(FloatKind) -> ">."
+
+    GreaterThanOrEqual(IntKind) -> ">="
+    GreaterThanOrEqual(FloatKind) -> ">=."
+
+    And -> "&&"
+    Or -> "||"
+    Equal -> "=="
+    NotEqual -> "!="
   }
 }
 
@@ -176,117 +633,371 @@ pub fn apply(mutant: Mutant, to source: String) {
   )
 }
 
-fn do_find_binary_operators(source_file, acc, fs) {
-  case fs {
-    [] -> acc
-    [func, ..rest] -> {
-      do_find_binary_operators(
-        source_file,
-        list.prepend(acc, find_bin_op_in_statement(source_file, func)),
-        rest,
-      )
-    }
-  }
+pub fn find_mutants(
+  in source: SourceFile,
+) -> Result(List(Mutant), glance.Error) {
+  use parsed <- result.try(glance.module(source.content))
+
+  let statements =
+    parsed.functions
+    |> list.map(fn(function) { function.definition.body })
+    |> list.flatten
+
+  Ok(find_mutants_in_statements(source, statements))
 }
 
-pub fn find_mutants(in source: SourceFile) -> List(Mutant) {
-  let assert Ok(parsed) = glance.module(source.content)
-
-  let functions = parsed.functions
-
-  case functions {
-    [] -> []
-    fns ->
-      do_find_binary_operators(
-        source,
-        [],
-        list.map(fns, fn(f) { f.definition.body }) |> list.flatten,
-      )
-  }
-  |> list.flatten
+fn find_mutants_in_statements(
+  source_file: SourceFile,
+  statements: List(glance.Statement),
+) -> List(Mutant) {
+  list.flat_map(statements, with: fn(statement) {
+    find_mutants_in_statement(source_file, statement)
+  })
 }
 
-fn find_bin_op_in_statement(
+fn find_mutants_in_statement(
   source_file: SourceFile,
   statement: glance.Statement,
 ) -> List(Mutant) {
   case statement {
-    glance.Use(_, _, _) -> []
-    glance.Assignment(_, _, _, _, _) -> []
+    glance.Use(_, _, func) -> find_mutants_in_expression(source_file, func)
+    glance.Assignment(_, _, _, _, expression) ->
+      find_mutants_in_expression(source_file, expression)
     glance.Assert(_, _, _) -> []
     glance.Expression(expression) -> {
-      find_bin_op_in_expression(source_file, expression)
+      find_mutants_in_expression(source_file, expression)
     }
   }
 }
 
-fn find_bin_op_in_expression(
+fn find_mutants_in_expression(
   source_file: SourceFile,
   expression: glance.Expression,
 ) -> List(Mutant) {
   case expression {
-    glance.NegateInt(location: _, value:) ->
-      find_bin_op_in_expression(source_file, value)
-    glance.NegateBool(location: _, value:) ->
-      find_bin_op_in_expression(source_file, value)
-    glance.Block(location: _, statements:) -> {
-      list.fold(statements, from: [], with: fn(acc, statement) {
-        list.prepend(acc, find_bin_op_in_statement(source_file, statement))
-      })
-      |> list.flatten
-    }
-    glance.BinaryOperator(location: _, name:, left:, right:) -> {
-      case name {
-        glance.AddInt | glance.AddFloat | glance.SubFloat | glance.SubInt -> {
-          let operator = binary_operator_from_glance(name)
-          // TODO: i think this is not tail recursive
-          let left_mutants = find_bin_op_in_expression(source_file, left)
-          let right_mutants = find_bin_op_in_expression(source_file, right)
+    glance.NegateInt(value:, ..) | glance.NegateBool(value:, ..) ->
+      find_mutants_in_expression(source_file, value)
 
-          binary_replacements(operator)
-          |> list.map(fn(replacement) {
-            Mutant(
-              source_file:,
-              // TODO: the span should be calculated without comments and
-              // whitespace to prevent changing irrelevant text, although it's
-              // probably not harmful either
-              span: glance.Span(left.location.end, right.location.start),
-              mutation: ReplaceBinaryOperator(from: operator, to: replacement),
-            )
-          })
-          // TODO: the performance of this is probably absolute poop
-          |> list.append(left_mutants)
-          |> list.append(right_mutants)
+    glance.Block(statements:, ..) ->
+      find_mutants_in_statements(source_file, statements)
+
+    glance.BinaryOperator(name:, left:, right:, ..) ->
+      find_mutants_in_binary_operator(source_file, name, left, right)
+
+    glance.Echo(expression:, message:, ..) ->
+      list.append(
+        find_mutants_in_optional_expression(source_file, expression),
+        find_mutants_in_optional_expression(source_file, message),
+      )
+
+    glance.Tuple(elements:, ..) ->
+      find_mutants_in_expressions(source_file, elements)
+
+    glance.List(elements:, rest:, ..) ->
+      list.append(
+        find_mutants_in_expressions(source_file, elements),
+        find_mutants_in_optional_expression(source_file, rest),
+      )
+
+    glance.Fn(body:, ..) -> find_mutants_in_statements(source_file, body)
+
+    glance.RecordUpdate(record:, fields:, ..) ->
+      list.append(
+        find_mutants_in_expression(source_file, record),
+        find_mutants_in_record_update_fields(source_file, fields),
+      )
+
+    glance.FieldAccess(container:, ..) ->
+      find_mutants_in_expression(source_file, container)
+
+    glance.Call(function:, arguments:, ..) ->
+      find_mutants_in_application(source_file, function, arguments)
+
+    glance.FnCapture(function:, arguments_before:, arguments_after:, ..) ->
+      find_mutants_in_application(
+        source_file,
+        function,
+        list.append(arguments_before, arguments_after),
+      )
+
+    glance.TupleIndex(tuple:, ..) ->
+      find_mutants_in_expression(source_file, tuple)
+
+    glance.BitString(segments:, ..) ->
+      find_mutants_in_bit_string_segments(source_file, segments)
+
+    glance.Case(subjects:, clauses:, ..) ->
+      list.append(
+        find_mutants_in_expressions(source_file, subjects),
+        find_mutants_in_clauses(source_file, clauses),
+      )
+
+    glance.Panic(message:, ..) | glance.Todo(message:, ..) ->
+      find_mutants_in_optional_expression(source_file, message)
+
+    glance.Int(..)
+    | glance.Float(..)
+    | glance.String(..)
+    | glance.Variable(..) -> []
+  }
+}
+
+fn find_mutants_in_expressions(
+  source_file: SourceFile,
+  expressions: List(glance.Expression),
+) -> List(Mutant) {
+  list.flat_map(expressions, with: fn(expression) {
+    find_mutants_in_expression(source_file, expression)
+  })
+}
+
+fn find_mutants_in_optional_expression(
+  source_file: SourceFile,
+  expression: Option(glance.Expression),
+) -> List(Mutant) {
+  case expression {
+    Some(expression) -> find_mutants_in_expression(source_file, expression)
+    None -> []
+  }
+}
+
+fn find_mutants_in_fields(
+  source_file: SourceFile,
+  fields: List(glance.Field(glance.Expression)),
+) -> List(Mutant) {
+  list.flat_map(fields, with: fn(field) {
+    case field {
+      glance.LabelledField(item:, ..) ->
+        find_mutants_in_expression(source_file, item)
+      glance.ShorthandField(..) -> []
+      glance.UnlabelledField(item:) ->
+        find_mutants_in_expression(source_file, item)
+    }
+  })
+}
+
+fn find_mutants_in_application(
+  source_file: SourceFile,
+  function: glance.Expression,
+  arguments: List(glance.Field(glance.Expression)),
+) -> List(Mutant) {
+  list.append(
+    find_mutants_in_expression(source_file, function),
+    find_mutants_in_fields(source_file, arguments),
+  )
+}
+
+fn find_mutants_in_record_update_fields(
+  source_file: SourceFile,
+  fields: List(glance.RecordUpdateField(glance.Expression)),
+) -> List(Mutant) {
+  list.flat_map(fields, with: fn(field) {
+    case field {
+      glance.RecordUpdateField(item:, ..) ->
+        find_mutants_in_optional_expression(source_file, item)
+    }
+  })
+}
+
+fn find_mutants_in_clauses(
+  source_file: SourceFile,
+  clauses: List(glance.Clause),
+) -> List(Mutant) {
+  list.flat_map(clauses, with: fn(clause) {
+    case clause {
+      glance.Clause(guard:, body:, ..) ->
+        list.append(
+          find_mutants_in_optional_expression(source_file, guard),
+          find_mutants_in_expression(source_file, body),
+        )
+    }
+  })
+}
+
+fn find_mutants_in_bit_string_segments(
+  source_file: SourceFile,
+  segments: List(
+    #(glance.Expression, List(glance.BitStringSegmentOption(glance.Expression))),
+  ),
+) -> List(Mutant) {
+  list.flat_map(segments, with: fn(segment) {
+    let #(expression, options) = segment
+
+    list.append(
+      find_mutants_in_expression(source_file, expression),
+      find_mutants_in_bit_string_options(source_file, options),
+    )
+  })
+}
+
+fn find_mutants_in_bit_string_options(
+  source_file: SourceFile,
+  options: List(glance.BitStringSegmentOption(glance.Expression)),
+) -> List(Mutant) {
+  list.flat_map(options, with: fn(option) {
+    case option {
+      glance.SizeValueOption(expression) ->
+        find_mutants_in_expression(source_file, expression)
+      _ -> []
+    }
+  })
+}
+
+fn find_mutants_in_binary_operator(
+  source_file: SourceFile,
+  name: glance.BinaryOperator,
+  left: glance.Expression,
+  right: glance.Expression,
+) -> List(Mutant) {
+  let operand_mutants =
+    list.append(
+      find_mutants_in_expression(source_file, left),
+      find_mutants_in_expression(source_file, right),
+    )
+
+  case binary_operator_from_glance(name) {
+    Error(_) -> operand_mutants
+    Ok(operator) -> {
+      case
+        binary_operator_span(
+          source_file.content,
+          left.location,
+          right.location,
+          binary_operator_to_string(operator),
+        )
+      {
+        Error(_) -> operand_mutants
+        Ok(span) -> {
+          let operator_mutants =
+            binary_replacements(operator)
+            |> list.map(fn(replacement) {
+              Mutant(
+                source_file:,
+                span:,
+                mutation: ReplaceBinaryOperator(from: operator, to: replacement),
+              )
+            })
+
+          list.append(operator_mutants, operand_mutants)
         }
-        _ -> []
       }
     }
-    glance.Echo(location: _, expression:, message: _) ->
-      case expression {
-        Some(v) -> find_bin_op_in_expression(source_file, v)
-        None -> []
+  }
+}
+
+fn binary_operator_span(
+  source: String,
+  left: glance.Span,
+  right: glance.Span,
+  operator: String,
+) -> Result(glance.Span, Nil) {
+  let start = left.end
+  let length = right.start - start
+  let between = case <<source:utf8>> {
+    <<_:bytes-size(start), between:bytes-size(length), _:bits>> ->
+      bit_array.to_string(between)
+    _ -> Error(Nil)
+  }
+
+  use between <- result.try(between)
+  let stripped = strip_whitespace_and_comments(between)
+
+  case string.starts_with(stripped, operator) {
+    True -> {
+      let operator_start =
+        left.end
+        + { bit_array.from_string(between) |> bit_array.byte_size }
+        - { bit_array.from_string(stripped) |> bit_array.byte_size }
+      Ok(glance.Span(
+        operator_start,
+        operator_start
+          + { bit_array.from_string(operator) |> bit_array.byte_size },
+      ))
+    }
+    False -> Error(Nil)
+  }
+}
+
+fn strip_whitespace_and_comments(source: String) -> String {
+  let stripped = string.trim_start(source)
+
+  case string.starts_with(stripped, "//") {
+    True ->
+      case string.split_once(stripped, on: "\n") {
+        Ok(#(_, rest)) -> strip_whitespace_and_comments(rest)
+        Error(_) -> ""
       }
-    _ -> []
+    False -> stripped
   }
 }
 
 fn binary_replacements(operator: BinaryOperator) -> List(BinaryOperator) {
   case operator {
-    Add(kind) -> [Subtract(kind)]
-    Subtract(kind) -> [Add(kind)]
+    Add(kind) -> [Subtract(kind), Multiply(kind), Divide(kind)]
+    Subtract(kind) -> [Add(kind), Multiply(kind), Divide(kind)]
+    Multiply(kind) -> [Add(kind), Divide(kind), Subtract(kind)]
+    Divide(kind) -> [Add(kind), Subtract(kind), Multiply(kind)]
+    LessThan(kind) -> [
+      LessThanOrEqual(kind),
+      GreaterThan(kind),
+      GreaterThanOrEqual(kind),
+    ]
+    LessThanOrEqual(kind) -> [
+      LessThan(kind),
+      GreaterThan(kind),
+      GreaterThanOrEqual(kind),
+    ]
+    GreaterThan(kind) -> [
+      LessThan(kind),
+      LessThanOrEqual(kind),
+      GreaterThanOrEqual(kind),
+    ]
+    GreaterThanOrEqual(kind) -> [
+      LessThan(kind),
+      LessThanOrEqual(kind),
+      GreaterThan(kind),
+    ]
+    And -> [Or]
+    Or -> [And]
+    Equal -> [NotEqual]
+    NotEqual -> [Equal]
   }
 }
 
 fn binary_operator_from_glance(
   operator: glance.BinaryOperator,
-) -> BinaryOperator {
+) -> Result(BinaryOperator, Nil) {
   case operator {
-    glance.AddInt -> Add(IntKind)
-    glance.AddFloat -> Add(FloatKind)
-    glance.SubInt -> Subtract(IntKind)
-    glance.SubFloat -> Subtract(FloatKind)
-    v ->
-      panic as { "bin operator for " <> string.inspect(v) <> " not implemented" }
+    glance.AddInt -> Ok(Add(IntKind))
+    glance.AddFloat -> Ok(Add(FloatKind))
+
+    glance.SubInt -> Ok(Subtract(IntKind))
+    glance.SubFloat -> Ok(Subtract(FloatKind))
+
+    glance.MultInt -> Ok(Multiply(IntKind))
+    glance.MultFloat -> Ok(Multiply(FloatKind))
+
+    glance.DivInt -> Ok(Divide(IntKind))
+    glance.DivFloat -> Ok(Divide(FloatKind))
+
+    glance.LtInt -> Ok(LessThan(IntKind))
+    glance.LtFloat -> Ok(LessThan(FloatKind))
+
+    glance.LtEqInt -> Ok(LessThanOrEqual(IntKind))
+    glance.LtEqFloat -> Ok(LessThanOrEqual(FloatKind))
+
+    glance.GtInt -> Ok(GreaterThan(IntKind))
+    glance.GtFloat -> Ok(GreaterThan(FloatKind))
+
+    glance.GtEqInt -> Ok(GreaterThanOrEqual(IntKind))
+    glance.GtEqFloat -> Ok(GreaterThanOrEqual(FloatKind))
+
+    glance.And -> Ok(And)
+    glance.Or -> Ok(Or)
+    glance.Eq -> Ok(Equal)
+    glance.NotEq -> Ok(NotEqual)
+
+    glance.RemainderInt | glance.Pipe | glance.Concatenate -> Error(Nil)
   }
 }
 
@@ -331,14 +1042,8 @@ pub fn mutate_one(project_root: String, mutant: Mutant) -> MutationOutcome {
       case
         shellout.command("gleam", with: ["test"], in: project_root, opt: [])
       {
-        Ok(v) -> {
-          echo v
-          Missed(mutant)
-        }
-        Error(v) -> {
-          echo v
-          Caught(mutant)
-        }
+        Ok(_) -> Missed(mutant)
+        Error(_) -> Caught(mutant)
       }
     }
   }
