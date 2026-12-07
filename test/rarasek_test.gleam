@@ -1,8 +1,11 @@
 import filepath
+import fixtures
+import gleam/io
 import gleam/list
 import gleam/string
 import gleeunit
 import rarasek
+import shellout
 import simplifile
 import temporary
 
@@ -360,4 +363,18 @@ pub fn setup_mutation_project_test() {
     rarasek.gather_gleam_files(filepath.join(root_dir, ".rarasek/src"))
 
   assert !list.is_empty(files)
+}
+
+pub fn e2e_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(output) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek"],
+      in: root_dir,
+      opt: [],
+    )
+
+  io.println(output)
 }

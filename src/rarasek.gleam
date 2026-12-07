@@ -1080,4 +1080,82 @@ pub fn report(outcomes: List(MutationOutcome)) -> String {
   <> "    timed out: "
   <> list.count(outcomes, fn(outcome) { outcome == Timeout(outcome.mutant) })
   |> int.to_string
+  <> "\n"
+  <> "Missed mutants:\n"
+  <> list.filter(outcomes, fn(outcome) { outcome == Missed(outcome.mutant) })
+  |> list.map(with: fn(outcome) { describe_mutation_outcome(outcome) })
+  |> string.join(with: "\n")
+}
+
+fn describe_mutation_outcome(outcome: MutationOutcome) -> String {
+  let #(line, column) =
+    line_column(outcome.mutant.source_file.content, outcome.mutant.span.start)
+
+  relative_to_src(outcome.mutant.source_file.path)
+  <> ":"
+  <> int.to_string(line)
+  <> ":"
+  <> int.to_string(column)
+  <> " "
+  <> mutation_to_string(outcome.mutant.mutation)
+}
+
+fn relative_to_src(path: String) -> String {
+  let parts = string.split(path, on: "/src/")
+  case parts {
+    [_, ..] -> "src/" <> result.unwrap(list.last(parts), or: "")
+    _ -> path
+  }
+}
+
+fn mutation_to_string(mutation: Mutation) -> String {
+  case mutation {
+    ReplaceBinaryOperator(from:, to:) ->
+      "replace "
+      <> binary_operator_to_string(from)
+      <> " with "
+      <> binary_operator_to_string(to)
+  }
+}
+
+pub fn line_column(source: String, offset: Int) -> #(Int, Int) {
+  // Lines are split on "\n"; each split line loses its newline byte.
+  find_line(string.split(source, on: "\n"), offset, 0, 1)
+}
+
+fn find_line(
+  lines: List(String),
+  offset: Int,
+  line_start: Int,
+  line: Int,
+) -> #(Int, Int) {
+  case lines {
+    [] -> #(line, 1)
+    [text, ..rest] -> {
+      let line_end =
+        line_start + { bit_array.from_string(text) |> bit_array.byte_size }
+      case offset <= line_end {
+        True -> #(line, column_in_line(text, offset - line_start) + 1)
+        False -> find_line(rest, offset, line_end + 1, line + 1)
+      }
+    }
+  }
+}
+
+fn column_in_line(line: String, byte_offset: Int) -> Int {
+  let #(_, column) =
+    line
+    |> string.to_graphemes
+    |> list.fold(#(0, 0), fn(acc, grapheme) {
+      let #(bytes, column) = acc
+      case bytes < byte_offset {
+        True -> #(
+          bytes + { bit_array.from_string(grapheme) |> bit_array.byte_size },
+          column + 1,
+        )
+        False -> acc
+      }
+    })
+
+  column
 }
