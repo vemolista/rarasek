@@ -167,12 +167,7 @@ fn command_rarasek() -> glint.Command(Nil) {
     )
 
     use source_files <- result.try(
-      list.try_map(over: file_paths, with: fn(file) {
-        case simplifile.read(file) {
-          Ok(content) -> Ok(SourceFile(path: file, content:))
-          Error(err) -> Error(err)
-        }
-      })
+      list.try_map(over: file_paths, with: source_file_from_path)
       |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) }),
     )
 
@@ -194,6 +189,17 @@ fn command_rarasek() -> glint.Command(Nil) {
     Ok(v) -> io.println(v)
     Error(error) -> io.println(error_to_string(error))
   }
+}
+
+fn source_file_from_path(
+  path: String,
+) -> Result(SourceFile, simplifile.FileError) {
+  use content <- result.try(simplifile.read(path))
+  Ok(SourceFile(path:, content: normalize_newlines(content)))
+}
+
+fn normalize_newlines(content: String) -> String {
+  string.replace(in: content, each: "\r\n", with: "\n")
 }
 
 pub opaque type Project {
