@@ -338,11 +338,17 @@ fn find_gleam_toml_path_dependencies(parsed: ParsedToml) -> List(String) {
     tom.get_table(parsed, ["dependencies"])
     |> result.unwrap(dict.new())
 
+  // `dev_dependencies` is the canonical spelling. Gleam still accepts the
+  // legacy hyphenated `dev-dependencies`, which older projects use.
   let dev_dependencies =
     tom.get_table(parsed, ["dev_dependencies"])
     |> result.unwrap(dict.new())
 
-  [dependencies, dev_dependencies]
+  let hyphenated_dev_dependencies =
+    tom.get_table(parsed, ["dev-dependencies"])
+    |> result.unwrap(dict.new())
+
+  [dependencies, dev_dependencies, hyphenated_dev_dependencies]
   |> list.flat_map(dict.values)
   |> list.filter_map(dependency_path)
   |> list.unique

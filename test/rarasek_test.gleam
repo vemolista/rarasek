@@ -239,6 +239,32 @@ rarasek = { path = \"../../\" }
   )
 }
 
+pub fn rewrite_relative_dependencies_handles_hyphenated_dev_dependencies_test() {
+  use root <- temporary.create(temporary.directory())
+
+  let gleam_toml =
+    "
+name = \"hyphenated\"
+version = \"1.0.0\"
+
+[dev-dependencies]
+rarasek = { path = \"../../\" }
+"
+
+  write_project(root:, gleam_toml:, manifest_toml: "packages = []\n")
+
+  let assert Ok(project) = rarasek.load_project(root)
+  let copy_path = filepath.join(root, ".rarasek")
+
+  let assert Ok(#(rewritten_gleam_toml, _)) =
+    rarasek.rewrite_relative_dependencies(project:, target: copy_path)
+
+  assert string.contains(
+    rewritten_gleam_toml,
+    "rarasek = { path = \"../../..\" }",
+  )
+}
+
 pub fn load_project_test() {
   let assert Ok(_) = rarasek.load_project("./fixtures/sanity_project")
 }
