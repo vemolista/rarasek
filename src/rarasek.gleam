@@ -1087,10 +1087,20 @@ pub fn report(outcomes: List(MutationOutcome)) -> String {
   <> list.count(outcomes, fn(outcome) { outcome == Timeout(outcome.mutant) })
   |> int.to_string
   <> "\n"
-  <> "Missed mutants:\n"
-  <> list.filter(outcomes, fn(outcome) { outcome == Missed(outcome.mutant) })
-  |> list.map(with: fn(outcome) { describe_mutation_outcome(outcome) })
-  |> string.join(with: "\n")
+  <> {
+    case
+      list.count(outcomes, fn(outcome) { outcome == Missed(outcome.mutant) })
+    {
+      0 -> ""
+      _ ->
+        "Missed mutants:\n"
+        <> list.filter(outcomes, fn(outcome) {
+          outcome == Missed(outcome.mutant)
+        })
+        |> list.map(with: fn(outcome) { describe_mutation_outcome(outcome) })
+        |> string.join(with: "\n")
+    }
+  }
 }
 
 fn describe_mutation_outcome(outcome: MutationOutcome) -> String {
