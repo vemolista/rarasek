@@ -5,12 +5,21 @@ import gleam/list
 import gleam/string
 import gleeunit
 import rarasek
+import rarasek/printer
 import shellout
 import simplifile
 import temporary
 
 pub fn main() -> Nil {
   gleeunit.main()
+}
+
+pub fn progress_line_test() {
+  assert printer.progress_line(index: 1, total: 12, message: "caught")
+    == "[ 1/12] caught"
+
+  assert printer.progress_line(index: 12, total: 12, message: "caught")
+    == "[12/12] caught"
 }
 
 pub fn gather_gleam_files_test() {

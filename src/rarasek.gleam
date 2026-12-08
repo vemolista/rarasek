@@ -1,37 +1,15 @@
-// Build a list of mutations
-//
-// Make a copy of the source
-//
-// For each mutation:
-//   apply the mutation by patching the file
-//   run gleam check to check the viability of the mutant
-//   run gleam test, save output to log
-//   if test succeeded:
-//     test coverage is insufficient, or mutation was a no-op
-//   revert mutation
-//
-// Report results
-//
-// todo:
-// - implement more mutations
-// - improve output
-// - running on a diff
-// - running against a baseline
-// - docs
-// - hex release process
-
 import argv
 import filepath
 import glance
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import glint
+import rarasek/printer
 import shellout
 import simplifile
 import tom
@@ -126,6 +104,8 @@ fn command_rarasek() -> glint.Command(Nil) {
 
   use _, _, _ <- glint.command()
 
+  let printer = printer.new()
+
   let res = {
     use root <- result.try(
       find_root()
@@ -171,23 +151,38 @@ fn command_rarasek() -> glint.Command(Nil) {
       |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) }),
     )
 
+    printer.println(
+      printer,
+      "source files: " <> list.length(source_files) |> int.to_string,
+    )
+
     let mutants =
       list.fold(over: source_files, from: [], with: fn(acc, file) {
-        list.prepend(acc, find_mutants(in: file))
+        let mutants = find_mutants(in: file)
+
+        list.prepend(acc, mutants)
       })
       |> list.flat_map(with: fn(mutants) {
         // TODO: log that a source file could not be parsed and no mutants were generated
         result.unwrap(mutants, or: [])
       })
 
-    let outcomes = mutate(copy_path, mutants)
+    printer.println(
+      printer,
+      "mutants identified: " <> list.length(mutants) |> int.to_string,
+    )
+
+    let outcomes =
+      printer.with_hidden_cursor(fn() { mutate(printer, copy_path, mutants) })
+
+    printer.println(printer, "\n")
 
     Ok(report(outcomes))
   }
 
   case res {
-    Ok(v) -> io.println(v)
-    Error(error) -> io.println(error_to_string(error))
+    Ok(v) -> printer.println(printer, v)
+    Error(error) -> printer.error(printer, error_to_string(error))
   }
 }
 
@@ -1013,14 +1008,82 @@ fn binary_operator_from_glance(
   }
 }
 
+type MutationFoldState {
+  MutationFoldState(
+    mutation_outcomes: List(MutationOutcome),
+    mutants_caught: Int,
+    mutants_missed: Int,
+    mutants_unviable: Int,
+    mutants_timeout: Int,
+  )
+}
+
 pub fn mutate(
+  printer: printer.Printer,
   project_root: String,
   mutants: List(Mutant),
 ) -> List(MutationOutcome) {
-  list.fold(over: mutants, from: [], with: fn(acc, mutant) {
-    let outcome = mutate_one(project_root, mutant)
-    list.prepend(acc, outcome)
-  })
+  let fold_result =
+    list.fold(
+      over: mutants,
+      from: MutationFoldState(
+        mutation_outcomes: [],
+        mutants_caught: 0,
+        mutants_missed: 0,
+        mutants_unviable: 0,
+        mutants_timeout: 0,
+      ),
+      with: fn(acc: MutationFoldState, mutant) {
+        let outcome = mutate_one(project_root, mutant)
+
+        let mutation_outcomes = list.prepend(acc.mutation_outcomes, outcome)
+        let new_acc = case outcome {
+          Caught(_) ->
+            MutationFoldState(
+              ..acc,
+              mutation_outcomes:,
+              mutants_caught: acc.mutants_caught + 1,
+            )
+          Missed(_) ->
+            MutationFoldState(
+              ..acc,
+              mutation_outcomes:,
+              mutants_missed: acc.mutants_missed + 1,
+            )
+          Unviable(_) ->
+            MutationFoldState(
+              ..acc,
+              mutation_outcomes:,
+              mutants_unviable: acc.mutants_unviable + 1,
+            )
+          Timeout(_) ->
+            MutationFoldState(
+              ..acc,
+              mutation_outcomes:,
+              mutants_timeout: acc.mutants_timeout + 1,
+            )
+        }
+
+        printer.print_rewrite(
+          printer,
+          "caught: "
+            <> int.to_string(new_acc.mutants_caught)
+            <> " "
+            <> "missed: "
+            <> int.to_string(new_acc.mutants_missed)
+            <> " "
+            <> "unviable: "
+            <> int.to_string(new_acc.mutants_unviable)
+            <> " "
+            <> "timeout: "
+            <> int.to_string(new_acc.mutants_timeout),
+        )
+
+        new_acc
+      },
+    )
+
+  fold_result.mutation_outcomes
 }
 
 pub type MutationOutcome {
