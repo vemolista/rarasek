@@ -42,7 +42,7 @@ caught: 12 missed: 2 unviable: 0 timeout: 0
 
 Mutation results:
     caught: 12
-    missed: 9
+    missed: 2
     unviable: 0
     timed out: 0
 
@@ -51,7 +51,17 @@ src/my_project/my_project.gleam:87:22 replace + with /
 src/my_project/my_project.gleam:87:22 replace + with *
 ```
 
+In this case, `rarasek`
+1. found 21 mutants (different places your code could be changed),
+2. 12 of which were caught (your test suite failed when running again),
+3. 2 of which were missed (all tests passed on the mutated code)
+4. 0 were unviable (all mutants passed the type checking phase)
+5. 0 mutants timed out (tests did not finish within the time limit)
+
 ## Limitations
+
+**Only binary operations are mutated**
+The only mutations currently implemented are arithmetic and binary operator replacements, like substituting `+` with `-`. More mutation types will be implemented in the future, potentially revealing more missed mutants.
 
 **Relative file system paths**
 To avoid messing with your source files, `rarasek` copies `src/`, `test/`, `gleam.toml` and `manifest.toml` to `.rarasek/{src/, test/, gleam.toml, manifest.toml}`.
@@ -62,6 +72,9 @@ There are ways to fix this, but they have not been implemented yet.
 
 **Ignoring functions from mutation**
 You might want to ignore some functions from mutation. This is not implemented.
+
+**Time out is not implemented**
+Some mutations might cause you test suite to hang indefinitely. In the future, this will be reported as a timed out mutant. However, right now there is no limit and `rarasek` will likely just hang until you kill the process.
 
 ## What's rarášek?
 
