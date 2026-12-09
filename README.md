@@ -61,9 +61,11 @@ In this case, `rarasek`
 ## Limitations
 
 **Only binary operations are mutated**
+
 The only mutations currently implemented are arithmetic and binary operator replacements, like substituting `+` with `-`. More mutation types will be implemented in the future, potentially revealing more missed mutants.
 
 **Relative file system paths**
+
 To avoid messing with your source files, `rarasek` copies `src/`, `test/`, `gleam.toml` and `manifest.toml` to `.rarasek/{src/, test/, gleam.toml, manifest.toml}`.
 
 If your app or tests rely on relative file system paths (e.g. path to SQLite database), the paths will likely point somewhere else than they are supposed to, and `rarasek` will not work. 
@@ -71,9 +73,11 @@ If your app or tests rely on relative file system paths (e.g. path to SQLite dat
 There are ways to fix this, but they have not been implemented yet.
 
 **Ignoring functions from mutation**
+
 You might want to ignore some functions from mutation. This is not implemented.
 
 **Time out is not implemented**
+
 Some mutations might cause you test suite to hang indefinitely. In the future, this will be reported as a timed out mutant. However, right now there is no limit and `rarasek` will likely just hang until you kill the process.
 
 ## What's rarášek?
