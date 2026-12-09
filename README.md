@@ -1,1 +1,67 @@
  # rarasek
+
+ Rarášek _[ˈraraːʃɛk]_ is a [mutation testing](https://en.wikipedia.org/wiki/Mutation_testing) library for Gleam.
+
+ Mutation testing reveals places in your program where code could be changed without causing any test to fail.
+
+`rarasek` is in currently in development, ready for early testing via [git dependencies](https://gleam.run/documentation/gleam-toml-reference/#Git-dependencies).
+
+## Install
+
+Add `rarasek` to your project as a git dependency:
+```toml
+# gleam.toml
+
+# ... omitted
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
+rarasek = {
+ git = "https://github.com/vemolista/rarasek"
+ ref = "aaaaaa" # <--- replace with a recent commit hash
+}
+
+```
+
+## Run
+
+From within a Gleam source directory, run
+```sh
+gleam run -m rarasek
+```
+
+An example run could look like:
+```sh
+❯ gleam run -m rarasek
+   Compiled in 0.33s
+   Running rarasek.main
+
+source files: 9
+mutants identified: 21
+caught: 12 missed: 2 unviable: 0 timeout: 0
+
+Mutation results:
+    caught: 12
+    missed: 9
+    unviable: 0
+    timed out: 0
+
+Missed mutants:
+src/my_project/my_project.gleam:87:22 replace + with /
+src/my_project/my_project.gleam:87:22 replace + with *
+```
+
+
+## What's rarášek?
+
+In Czech, rarášek is a little demon or imp, generally wreaking havoc and causing mischief wherever it goes.
+
+I chose because 1) mutation testing is all about causing havoc and seeing what pops up, 2) it's a cute Czech word, 3) when this library takes over the world I derive immense enjoyment from watching everyone squirm when pronouncing "rarášek" 😈.
+
+## Acknowledgements
+
+I took inspiration from other mutation libraries, mainly [cargo-mutants](https://github.com/sourcefrog/cargo-mutants). Thank you for your work folks!
+
+## License
+
+MIT.
