@@ -3,7 +3,7 @@ version = "0.1.0"
 
 description = "Mutation testing library for Gleam"
 licences = ["MIT"]
-repository = { type = "tangled", user = "tomas.tngl.sh", repo = "rarasek" }
+repository = { type = "github", user = "vemolista", repo = "rarasek" }
 
 [dependencies]
 gleam_stdlib = ">= 1.0.0 and < 2.0.0"
