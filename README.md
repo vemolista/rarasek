@@ -51,6 +51,17 @@ src/my_project/my_project.gleam:87:22 replace + with /
 src/my_project/my_project.gleam:87:22 replace + with *
 ```
 
+## Limitations
+
+**Relative file system paths**
+To avoid messing with your source files, `rarasek` copies `src/`, `test/`, `gleam.toml` and `manifest.toml` to `.rarasek/{src/, test/, gleam.toml, manifest.toml}`.
+
+If your app or tests rely on relative file system paths (e.g. path to SQLite database), the paths will likely point somewhere else than they are supposed to, and `rarasek` will not work. 
+
+There are ways to fix this, but they have not been implemented yet.
+
+**Ignoring functions from mutation**
+You might want to ignore some functions from mutation. This is not implemented.
 
 ## What's rarášek?
 
