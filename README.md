@@ -76,9 +76,9 @@ There are ways to fix this, but they have not been implemented yet.
 
 You might want to ignore some functions from mutation. This is not implemented.
 
-**Time out is not implemented**
+**Fixed timeout**
 
-Some mutations might cause you test suite to hang indefinitely. In the future, this will be reported as a timed out mutant. However, right now there is no limit and `rarasek` will likely just hang until you kill the process.
+Each mutant's test run is limited to 30 seconds. Mutants whose tests do not finish in time are killed and reported as timed out. The timeout is not yet configurable.
 
 ## What's rarášek?
 

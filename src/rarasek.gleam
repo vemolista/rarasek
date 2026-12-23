@@ -10,6 +10,7 @@ import gleam/result
 import gleam/string
 import glint
 import rarasek/printer
+import rarasek/process
 import shellout
 import simplifile
 import tom
@@ -1034,7 +1035,8 @@ pub fn mutate(
         mutants_timeout: 0,
       ),
       with: fn(acc: MutationFoldState, mutant) {
-        let outcome = mutate_one(project_root, mutant)
+        let outcome =
+          mutate_one(project_root, mutant, default_mutation_timeout_ms)
 
         let mutation_outcomes = list.prepend(acc.mutation_outcomes, outcome)
         let new_acc = case outcome {
@@ -1097,7 +1099,14 @@ pub type MutationOutcome {
   Unviable(mutant: Mutant)
 }
 
-pub fn mutate_one(project_root: String, mutant: Mutant) -> MutationOutcome {
+/// The default time limit for each mutant's test run, in milliseconds.
+pub const default_mutation_timeout_ms = 30_000
+
+pub fn mutate_one(
+  project_root: String,
+  mutant: Mutant,
+  timeout_ms: Int,
+) -> MutationOutcome {
   let assert Ok(mutated) =
     replace_at(
       mutant.source_file.content,
@@ -1115,10 +1124,16 @@ pub fn mutate_one(project_root: String, mutant: Mutant) -> MutationOutcome {
     Error(_) -> Unviable(mutant)
     Ok(_) -> {
       case
-        shellout.command("gleam", with: ["test"], in: project_root, opt: [])
+        process.run_with_timeout(
+          executable: "gleam",
+          arguments: ["test"],
+          directory: project_root,
+          timeout_ms: timeout_ms,
+        )
       {
-        Ok(_) -> Missed(mutant)
-        Error(_) -> Caught(mutant)
+        process.Completed(_) -> Missed(mutant)
+        process.Failed(_, _) -> Caught(mutant)
+        process.TimedOut(_) -> Timeout(mutant)
       }
     }
   }

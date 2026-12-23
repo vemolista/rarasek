@@ -75,7 +75,7 @@ pub fn gather_gleam_files_test() {
 
 //   let assert Ok(mutant) = list.first(mutants)
 
-//   let outcome = rarasek.mutate_one(root_dir, mutant)
+//   let outcome = rarasek.mutate_one(root_dir, mutant, rarasek.default_mutation_timeout_ms)
 //   assert outcome == rarasek.Caught(mutant)
 // }
 
@@ -403,4 +403,59 @@ pub fn e2e_test() {
     )
 
   io.println(output)
+}
+
+pub fn mutate_one_times_out_and_restores_source_test() {
+  use root_dir <- fixtures.with_project("./fixtures/sanity_project")
+
+  let source_path = filepath.join(root_dir, "src/sanity.gleam")
+  let source =
+    "pub fn countdown(n: Int) -> Int {\n"
+    <> "  case n > 0 {\n"
+    <> "    True -> countdown(n - 1)\n"
+    <> "    False -> 0\n"
+    <> "  }\n"
+    <> "}\n"
+
+  let assert Ok(_) = simplifile.write(to: source_path, contents: source)
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "test/sanity_test.gleam"),
+      contents: "import gleeunit\n"
+        <> "import sanity\n\n"
+        <> "pub fn main() -> Nil {\n"
+        <> "  gleeunit.main()\n"
+        <> "}\n\n"
+        <> "pub fn countdown_test() {\n"
+        <> "  sanity.countdown(10) == 0\n"
+        <> "}\n",
+    )
+
+  let assert Ok(mutants) =
+    rarasek.find_mutants(in: rarasek.SourceFile(
+      path: source_path,
+      content: source,
+    ))
+
+  let loop_mutants =
+    list.filter(mutants, fn(mutant) {
+      case mutant.mutation {
+        rarasek.ReplaceBinaryOperator(
+          from: rarasek.Subtract(rarasek.IntKind),
+          to: rarasek.Add(rarasek.IntKind),
+        ) -> True
+        _ -> False
+      }
+    })
+
+  let assert [mutant] = loop_mutants
+
+  let outcome = rarasek.mutate_one(root_dir, mutant, 3000)
+
+  let assert rarasek.Timeout(timed_out_mutant) = outcome
+  assert timed_out_mutant == mutant
+
+  let assert Ok(restored) = simplifile.read(source_path)
+  assert restored == source
 }
