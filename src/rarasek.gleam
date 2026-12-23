@@ -34,6 +34,7 @@ pub type RarasekError {
   CannotRunBaselineTests(error_code: Int, output: String)
   CannotCollectGleamSourceFiles(reason: simplifile.FileError)
   CannotReadGleamSourceFiles(reason: simplifile.FileError)
+  CannotParseCliArguments(reason: String)
 }
 
 fn error_to_string(error: RarasekError) -> String {
@@ -75,6 +76,8 @@ fn error_to_string(error: RarasekError) -> String {
     CannotReadGleamSourceFiles(reason:) ->
       "Could not read the Gleam source files: "
       <> simplifile.describe_error(reason)
+    CannotParseCliArguments(reason:) ->
+      "Could not parse CLI arguments: " <> reason
   }
 }
 
@@ -100,14 +103,42 @@ pub fn main() -> Nil {
   glint.run(cli, args)
 }
 
+fn timeout_flag() -> glint.Flag(Int) {
+  let default_seconds = default_mutation_timeout_ms / 1000
+
+  glint.int_flag("timeout")
+  |> glint.flag_default(default_seconds)
+  |> glint.flag_help(
+    "Maximum time in seconds for each mutant's test run"
+    <> " (default: "
+    <> int.to_string(default_seconds)
+    <> ")",
+  )
+}
+
 fn command_rarasek() -> glint.Command(Nil) {
   use <- glint.command_help("Runs mutation testing")
 
-  use _, _, _ <- glint.command()
+  use timeout <- glint.flag(timeout_flag())
+
+  use _, _, flags <- glint.command()
+
+  let assert Ok(timeout_seconds) = timeout(flags)
 
   let printer = printer.new()
 
   let res = {
+    use timeout_seconds <- result.try(case timeout_seconds > 0 {
+      True -> Ok(timeout_seconds)
+      False ->
+        Error(CannotParseCliArguments(
+          reason: "timeout must be a positive number of seconds, got "
+          <> int.to_string(timeout_seconds),
+        ))
+    })
+
+    let timeout_ms = timeout_seconds * 1000
+
     use root <- result.try(
       find_root()
       |> result.map_error(fn(reason) { CannotFindProjectRoot(reason:) }),
@@ -174,7 +205,9 @@ fn command_rarasek() -> glint.Command(Nil) {
     )
 
     let outcomes =
-      printer.with_hidden_cursor(fn() { mutate(printer, copy_path, mutants) })
+      printer.with_hidden_cursor(fn() {
+        mutate_with_timeout(printer, copy_path, mutants, timeout_ms)
+      })
 
     printer.println(printer, "\n")
 
@@ -1024,6 +1057,20 @@ pub fn mutate(
   project_root: String,
   mutants: List(Mutant),
 ) -> List(MutationOutcome) {
+  mutate_with_timeout(
+    printer,
+    project_root,
+    mutants,
+    default_mutation_timeout_ms,
+  )
+}
+
+pub fn mutate_with_timeout(
+  printer: printer.Printer,
+  project_root: String,
+  mutants: List(Mutant),
+  timeout_ms: Int,
+) -> List(MutationOutcome) {
   let fold_result =
     list.fold(
       over: mutants,
@@ -1035,8 +1082,7 @@ pub fn mutate(
         mutants_timeout: 0,
       ),
       with: fn(acc: MutationFoldState, mutant) {
-        let outcome =
-          mutate_one(project_root, mutant, default_mutation_timeout_ms)
+        let outcome = mutate_one(project_root, mutant, timeout_ms)
 
         let mutation_outcomes = list.prepend(acc.mutation_outcomes, outcome)
         let new_acc = case outcome {

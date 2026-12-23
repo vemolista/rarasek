@@ -76,9 +76,13 @@ There are ways to fix this, but they have not been implemented yet.
 
 You might want to ignore some functions from mutation. This is not implemented.
 
-**Fixed timeout**
+**Timeout**
 
-Each mutant's test run is limited to 30 seconds. Mutants whose tests do not finish in time are killed and reported as timed out. The timeout is not yet configurable.
+Each mutant's test run is limited to 30 seconds by default. Mutants whose tests do not finish in time are killed and reported as timed out. Configure the limit (in seconds) with `--timeout`:
+
+```sh
+gleam run -m rarasek -- --timeout=10
+```
 
 ## What's rarášek?
 
