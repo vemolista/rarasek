@@ -206,7 +206,7 @@ fn command_rarasek() -> glint.Command(Nil) {
 
     let outcomes =
       printer.with_hidden_cursor(fn() {
-        mutate_with_timeout(printer, copy_path, mutants, timeout_ms)
+        mutate(printer, copy_path, mutants, timeout_ms)
       })
 
     printer.println(printer, "\n")
@@ -1053,19 +1053,6 @@ type MutationFoldState {
 }
 
 pub fn mutate(
-  printer: printer.Printer,
-  project_root: String,
-  mutants: List(Mutant),
-) -> List(MutationOutcome) {
-  mutate_with_timeout(
-    printer,
-    project_root,
-    mutants,
-    default_mutation_timeout_ms,
-  )
-}
-
-pub fn mutate_with_timeout(
   printer: printer.Printer,
   project_root: String,
   mutants: List(Mutant),
