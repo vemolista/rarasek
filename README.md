@@ -95,6 +95,21 @@ exclude_globs = ["src/generated/**"]
 - `timeout_seconds`: Maximum time in seconds for each mutant's test run (default: 30). The `--timeout` CLI flag takes precedence.
 - `exclude_globs`: List of glob patterns for files that should not be mutated (default: none). Patterns are matched against paths relative to the project root (for example `src/generated/**`) and relative to `src/` (for example `generated/**`). `*`, `**`, `?`, and character classes like `[a-z]` are supported. Excluded files are still compiled and tested, but no mutants are generated for them.
 
+## Ignoring functions
+
+To skip a function from mutation, place a `// rarasek: ignore` comment at the start of a line before the function:
+
+```gleam
+// rarasek: ignore covered by integration tests
+pub fn parse_wire_format(input: BitArray) -> Result(Message, Error) {
+  // ...
+}
+```
+
+The directive applies to the next function in the file. Any text after the keyword is treated as a free-form reason and ignored by rarasek. Indented comments, such as comments inside a function body, are not treated as directives.
+
+Ignored functions are still compiled and tested, but no mutants are generated for them. The directive is also respected by `--list`.
+
 ## Limitations
 
 **Only binary operations are mutated**
@@ -108,10 +123,6 @@ To avoid messing with your source files, `rarasek` copies `src/`, `test/`, `glea
 If your app or tests rely on relative file system paths (e.g. path to SQLite database), the paths will likely point somewhere else than they are supposed to, and `rarasek` will not work. 
 
 There are ways to fix this, but they have not been implemented yet.
-
-**Ignoring functions from mutation**
-
-You might want to ignore some functions from mutation. This is not implemented.
 
 **Timeout**
 

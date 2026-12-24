@@ -799,12 +799,65 @@ pub fn find_mutants(
 ) -> Result(List(Mutant), glance.Error) {
   use parsed <- result.try(glance.module(source.content))
 
+  let ignored_offsets =
+    ignored_function_offsets(source.content, parsed.functions)
+
   let statements =
     parsed.functions
+    |> list.filter(fn(function) {
+      !list.contains(ignored_offsets, function.definition.location.start)
+    })
     |> list.map(fn(function) { function.definition.body })
     |> list.flatten
 
   Ok(find_mutants_in_statements(source, statements))
+}
+
+const ignore_directive = "// rarasek: ignore"
+
+fn ignored_function_offsets(
+  source: String,
+  functions: List(glance.Definition(glance.Function)),
+) -> List(Int) {
+  let function_starts =
+    functions
+    |> list.map(fn(function) {
+      let #(line, _) = line_column(source, function.definition.location.start)
+      #(line, function.definition.location.start)
+    })
+    |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+
+  source
+  |> ignore_directive_lines()
+  |> list.filter_map(fn(directive_line) {
+    function_starts
+    |> list.find(fn(function) { function.0 > directive_line })
+    |> result.map(fn(function) { function.1 })
+  })
+  |> list.unique
+}
+
+fn ignore_directive_lines(source: String) -> List(Int) {
+  source
+  |> string.split(on: "\n")
+  |> list.index_map(fn(line, index) { #(index + 1, line) })
+  |> list.filter(fn(entry) { is_ignore_directive(entry.1) })
+  |> list.map(fn(entry) { entry.0 })
+}
+
+fn is_ignore_directive(line: String) -> Bool {
+  case string.starts_with(line, ignore_directive) {
+    False -> False
+    True -> {
+      let rest =
+        string.drop_start(from: line, up_to: string.length(ignore_directive))
+
+      rest == ""
+      || string.starts_with(rest, " ")
+      || string.starts_with(rest, "\t")
+      || string.starts_with(rest, "\r")
+    }
+  }
 }
 
 fn find_mutants_in_statements(
