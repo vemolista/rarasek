@@ -1,6 +1,6 @@
 import filepath
 import fixtures
-import gleam/io
+import glance
 import gleam/list
 import gleam/string
 import gleeunit
@@ -394,7 +394,7 @@ pub fn setup_mutation_project_test() {
 pub fn e2e_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
 
-  let assert Ok(output) =
+  let assert Error(#(2, output)) =
     shellout.command(
       "gleam",
       with: ["run", "-m", "rarasek"],
@@ -402,7 +402,53 @@ pub fn e2e_test() {
       opt: [],
     )
 
-  io.println(output)
+  assert string.contains(output, "Mutation results:")
+  assert string.contains(output, "Missed mutants:")
+}
+
+pub fn e2e_usage_error_exits_with_1_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Error(#(1, output)) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek", "--", "--timeout=0"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(output, "Could not parse CLI arguments")
+}
+
+pub fn exit_code_test() {
+  let mutant =
+    rarasek.Mutant(
+      source_file: rarasek.SourceFile(
+        path: "src/example.gleam",
+        content: "pub fn add(a, b) { a + b }",
+      ),
+      span: glance.Span(23, 24),
+      mutation: rarasek.ReplaceBinaryOperator(
+        from: rarasek.Add(rarasek.IntKind),
+        to: rarasek.Subtract(rarasek.IntKind),
+      ),
+    )
+
+  assert rarasek.exit_code_for_outcomes([]) == 0
+  assert rarasek.exit_code_for_outcomes([rarasek.Caught(mutant)]) == 0
+  assert rarasek.exit_code_for_outcomes([rarasek.Unviable(mutant)]) == 0
+  assert rarasek.exit_code_for_outcomes([rarasek.Missed(mutant)]) == 2
+  assert rarasek.exit_code_for_outcomes([rarasek.Timeout(mutant)]) == 2
+  assert rarasek.exit_code_for_outcomes([
+      rarasek.Caught(mutant),
+      rarasek.Missed(mutant),
+    ])
+    == 2
+  assert rarasek.exit_code_for_outcomes([
+      rarasek.Caught(mutant),
+      rarasek.Timeout(mutant),
+    ])
+    == 2
 }
 
 pub fn mutate_one_times_out_and_restores_source_test() {

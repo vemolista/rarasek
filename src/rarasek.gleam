@@ -183,7 +183,7 @@ fn command_rarasek() -> glint.Command(Nil) {
       |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) }),
     )
 
-    printer.println(
+    printer.println_error(
       printer,
       "source files: " <> list.length(source_files) |> int.to_string,
     )
@@ -199,7 +199,7 @@ fn command_rarasek() -> glint.Command(Nil) {
         result.unwrap(mutants, or: [])
       })
 
-    printer.println(
+    printer.println_error(
       printer,
       "mutants identified: " <> list.length(mutants) |> int.to_string,
     )
@@ -209,14 +209,25 @@ fn command_rarasek() -> glint.Command(Nil) {
         mutate(printer, copy_path, mutants, timeout_ms)
       })
 
-    printer.println(printer, "\n")
+    printer.finish_progress(printer)
 
-    Ok(report(outcomes))
+    Ok(outcomes)
   }
 
   case res {
-    Ok(v) -> printer.println(printer, v)
-    Error(error) -> printer.error(printer, error_to_string(error))
+    Ok(outcomes) -> {
+      printer.println(printer, report(outcomes))
+
+      case exit_code_for_outcomes(outcomes) {
+        0 -> Nil
+        code -> shellout.exit(code)
+      }
+    }
+
+    Error(error) -> {
+      printer.error(printer, error_to_string(error))
+      shellout.exit(1)
+    }
   }
 }
 
@@ -1099,7 +1110,7 @@ pub fn mutate(
             )
         }
 
-        printer.print_rewrite(
+        printer.progress(
           printer,
           "caught: "
             <> int.to_string(new_acc.mutants_caught)
@@ -1178,6 +1189,23 @@ pub fn mutate_one(
     )
 
   outcome
+}
+
+/// Returns the process exit code for a mutation run.
+///
+/// `2` when any mutant was missed or timed out, `0` otherwise.
+pub fn exit_code_for_outcomes(outcomes: List(MutationOutcome)) -> Int {
+  case
+    list.any(outcomes, fn(outcome) {
+      case outcome {
+        Missed(_) | Timeout(_) -> True
+        Caught(_) | Unviable(_) -> False
+      }
+    })
+  {
+    True -> 2
+    False -> 0
+  }
 }
 
 pub fn report(outcomes: List(MutationOutcome)) -> String {

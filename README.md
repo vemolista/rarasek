@@ -58,6 +58,14 @@ In this case, `rarasek`
 4. 0 were unviable (all mutants passed the type checking phase)
 5. 0 mutants timed out (tests did not finish within the time limit)
 
+## Exit codes
+
+- `0`: no mutants were missed or timed out.
+- `1`: `rarasek` could not run (invalid arguments, project setup errors, baseline tests failing).
+- `2`: at least one mutant was missed or timed out.
+
+The mutation report is written to stdout. Progress, status and error messages are written to stderr.
+
 ## Limitations
 
 **Only binary operations are mutated**
