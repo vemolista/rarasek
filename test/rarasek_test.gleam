@@ -420,6 +420,35 @@ pub fn e2e_usage_error_exits_with_1_test() {
   assert string.contains(output, "Could not parse CLI arguments")
 }
 
+pub fn e2e_list_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  // Make the tests fail to verify that `--list` doesn't run them.
+  let test_path = filepath.join(root_dir, "test/e2e_test.gleam")
+  let assert Ok(test_source) = simplifile.read(test_path)
+  let assert Ok(_) =
+    simplifile.write(
+      to: test_path,
+      contents: string.replace(test_source, each: "== 2", with: "== 3"),
+    )
+
+  let assert Ok(output) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek", "--", "--list"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
+  assert string.contains(output, "src/e2e.gleam:4:5 replace + with *")
+  assert string.contains(output, "src/e2e.gleam:4:5 replace + with /")
+  assert !string.contains(output, "Mutation results:")
+
+  let assert Ok(False) =
+    simplifile.is_directory(filepath.join(root_dir, ".rarasek"))
+}
+
 pub fn exit_code_test() {
   let mutant =
     rarasek.Mutant(

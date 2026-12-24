@@ -116,14 +116,22 @@ fn timeout_flag() -> glint.Flag(Int) {
   )
 }
 
+fn list_flag() -> glint.Flag(Bool) {
+  glint.bool_flag("list")
+  |> glint.flag_default(False)
+  |> glint.flag_help("List discovered mutants without running tests")
+}
+
 fn command_rarasek() -> glint.Command(Nil) {
   use <- glint.command_help("Runs mutation testing")
 
   use timeout <- glint.flag(timeout_flag())
+  use list <- glint.flag(list_flag())
 
   use _, _, flags <- glint.command()
 
   let assert Ok(timeout_seconds) = timeout(flags)
+  let assert Ok(list_only) = list(flags)
 
   let printer = printer.new()
 
@@ -144,78 +152,83 @@ fn command_rarasek() -> glint.Command(Nil) {
       |> result.map_error(fn(reason) { CannotFindProjectRoot(reason:) }),
     )
 
-    let copy_path = filepath.join(root, ".rarasek")
-
     use project <- result.try(load_project(root))
 
-    use _ <- result.try(setup_mutation_project(root))
+    case list_only {
+      True -> {
+        use source_files <- result.try(
+          collect_source_files(filepath.join(root, "src")),
+        )
 
-    use #(gleam_toml, manifest_toml) <- result.try(
-      rewrite_relative_dependencies(project:, target: copy_path),
-    )
+        let mutants = discover_mutants(source_files)
 
-    use _ <- result.try(write_rewritten_file(
-      path: filepath.join(copy_path, "gleam.toml"),
-      contents: gleam_toml,
-    ))
+        list.each(mutants, fn(mutant) {
+          printer.println(printer, describe_mutant(mutant))
+        })
 
-    use _ <- result.try(write_rewritten_file(
-      path: filepath.join(copy_path, "manifest.toml"),
-      contents: manifest_toml,
-    ))
+        Ok(None)
+      }
 
-    // Confirm that the test suite will pass before any mutations
-    use _ <- result.try(
-      shellout.command(run: "gleam", with: ["test"], in: copy_path, opt: [])
-      |> result.map_error(fn(error) {
-        let #(error_code, output) = error
-        CannotRunBaselineTests(error_code:, output:)
-      }),
-    )
+      False -> {
+        let copy_path = filepath.join(root, ".rarasek")
 
-    use file_paths <- result.try(
-      gather_gleam_files(filepath.join(copy_path, "/src"))
-      |> result.map_error(fn(reason) { CannotCollectGleamSourceFiles(reason:) }),
-    )
+        use _ <- result.try(setup_mutation_project(root))
 
-    use source_files <- result.try(
-      list.try_map(over: file_paths, with: source_file_from_path)
-      |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) }),
-    )
+        use #(gleam_toml, manifest_toml) <- result.try(
+          rewrite_relative_dependencies(project:, target: copy_path),
+        )
 
-    printer.println_error(
-      printer,
-      "source files: " <> list.length(source_files) |> int.to_string,
-    )
+        use _ <- result.try(write_rewritten_file(
+          path: filepath.join(copy_path, "gleam.toml"),
+          contents: gleam_toml,
+        ))
 
-    let mutants =
-      list.fold(over: source_files, from: [], with: fn(acc, file) {
-        let mutants = find_mutants(in: file)
+        use _ <- result.try(write_rewritten_file(
+          path: filepath.join(copy_path, "manifest.toml"),
+          contents: manifest_toml,
+        ))
 
-        list.prepend(acc, mutants)
-      })
-      |> list.flat_map(with: fn(mutants) {
-        // TODO: log that a source file could not be parsed and no mutants were generated
-        result.unwrap(mutants, or: [])
-      })
+        // Confirm that the test suite will pass before any mutations
+        use _ <- result.try(
+          shellout.command(run: "gleam", with: ["test"], in: copy_path, opt: [])
+          |> result.map_error(fn(error) {
+            let #(error_code, output) = error
+            CannotRunBaselineTests(error_code:, output:)
+          }),
+        )
 
-    printer.println_error(
-      printer,
-      "mutants identified: " <> list.length(mutants) |> int.to_string,
-    )
+        use source_files <- result.try(
+          collect_source_files(filepath.join(copy_path, "/src")),
+        )
 
-    let outcomes =
-      printer.with_hidden_cursor(fn() {
-        mutate(printer, copy_path, mutants, timeout_ms)
-      })
+        printer.println_error(
+          printer,
+          "source files: " <> list.length(source_files) |> int.to_string,
+        )
 
-    printer.finish_progress(printer)
+        let mutants = discover_mutants(source_files)
 
-    Ok(outcomes)
+        printer.println_error(
+          printer,
+          "mutants identified: " <> list.length(mutants) |> int.to_string,
+        )
+
+        let outcomes =
+          printer.with_hidden_cursor(fn() {
+            mutate(printer, copy_path, mutants, timeout_ms)
+          })
+
+        printer.finish_progress(printer)
+
+        Ok(Some(outcomes))
+      }
+    }
   }
 
   case res {
-    Ok(outcomes) -> {
+    Ok(None) -> Nil
+
+    Ok(Some(outcomes)) -> {
       printer.println(printer, report(outcomes))
 
       case exit_code_for_outcomes(outcomes) {
@@ -229,6 +242,30 @@ fn command_rarasek() -> glint.Command(Nil) {
       shellout.exit(1)
     }
   }
+}
+
+fn collect_source_files(
+  directory: String,
+) -> Result(List(SourceFile), RarasekError) {
+  use file_paths <- result.try(
+    gather_gleam_files(directory)
+    |> result.map_error(fn(reason) { CannotCollectGleamSourceFiles(reason:) }),
+  )
+
+  list.try_map(over: file_paths, with: source_file_from_path)
+  |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) })
+}
+
+fn discover_mutants(source_files: List(SourceFile)) -> List(Mutant) {
+  list.fold(over: source_files, from: [], with: fn(acc, file) {
+    let mutants = find_mutants(in: file)
+
+    list.prepend(acc, mutants)
+  })
+  |> list.flat_map(with: fn(mutants) {
+    // TODO: log that a source file could not be parsed and no mutants were generated
+    result.unwrap(mutants, or: [])
+  })
 }
 
 fn source_file_from_path(
@@ -1236,23 +1273,23 @@ pub fn report(outcomes: List(MutationOutcome)) -> String {
         <> list.filter(outcomes, fn(outcome) {
           outcome == Missed(outcome.mutant)
         })
-        |> list.map(with: fn(outcome) { describe_mutation_outcome(outcome) })
+        |> list.map(with: fn(outcome) { describe_mutant(outcome.mutant) })
         |> string.join(with: "\n")
     }
   }
 }
 
-fn describe_mutation_outcome(outcome: MutationOutcome) -> String {
+fn describe_mutant(mutant: Mutant) -> String {
   let #(line, column) =
-    line_column(outcome.mutant.source_file.content, outcome.mutant.span.start)
+    line_column(mutant.source_file.content, mutant.span.start)
 
-  relative_to_src(outcome.mutant.source_file.path)
+  relative_to_src(mutant.source_file.path)
   <> ":"
   <> int.to_string(line)
   <> ":"
   <> int.to_string(column)
   <> " "
-  <> mutation_to_string(outcome.mutant.mutation)
+  <> mutation_to_string(mutant.mutation)
 }
 
 fn relative_to_src(path: String) -> String {

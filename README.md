@@ -58,6 +58,22 @@ In this case, `rarasek`
 4. 0 were unviable (all mutants passed the type checking phase)
 5. 0 mutants timed out (tests did not finish within the time limit)
 
+## List mutants
+
+Discover mutants without running tests or copying the project:
+
+```sh
+gleam run -m rarasek -- --list
+```
+
+This prints one discovered mutant per line:
+
+```
+src/my_project/my_project.gleam:87:22 replace + with -
+src/my_project/my_project.gleam:87:22 replace + with *
+src/my_project/my_project.gleam:87:22 replace + with /
+```
+
 ## Exit codes
 
 - `0`: no mutants were missed or timed out.
