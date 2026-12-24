@@ -2,9 +2,12 @@ import filepath
 import fixtures
 import glance
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/string
+import gleam/time/duration
 import gleeunit
 import rarasek
+import rarasek/config
 import shellout
 import simplifile
 import temporary
@@ -266,7 +269,65 @@ rarasek = { path = \"../../\" }
 }
 
 pub fn load_project_test() {
-  let assert Ok(_) = rarasek.load_project("./fixtures/sanity_project")
+  let assert Ok(project) = rarasek.load_project("./fixtures/sanity_project")
+  assert project.config.timeout == config.default_timeout()
+}
+
+pub fn load_project_reads_tool_rarasek_config_test() {
+  use root <- temporary.create(temporary.directory())
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"configured\"\nversion = \"1.0.0\"\n\n[tool.rarasek]\ntimeout_seconds = 7\n",
+    manifest_toml: "packages = []\n",
+  )
+
+  let assert Ok(project) = rarasek.load_project(root)
+  assert project.config.timeout == duration.seconds(7)
+}
+
+pub fn load_project_rejects_invalid_tool_rarasek_config_test() {
+  use root <- temporary.create(temporary.directory())
+  let gleam_toml_path = filepath.join(root, "gleam.toml")
+  let manifest_toml = "packages = []\n"
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool.rarasek]\ntimeout_seconds = 0\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(path:, reason:)) =
+    rarasek.load_project(root)
+  assert path == gleam_toml_path
+  assert string.contains(
+    reason,
+    "timeout_seconds must be a positive integer, got 0",
+  )
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool.rarasek]\ntimeout_seconds = \"10\"\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(reason:, ..)) =
+    rarasek.load_project(root)
+  assert string.contains(reason, "timeout_seconds must be Int, got String")
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool]\nrarasek = \"nope\"\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(reason:, ..)) =
+    rarasek.load_project(root)
+  assert string.contains(reason, "[tool.rarasek] must be a table")
+}
+
+pub fn resolve_timeout_prefers_cli_over_config_test() {
+  let configured = config.Config(timeout: duration.seconds(5))
+
+  assert rarasek.resolve_timeout(None, configured) == duration.seconds(5)
+  assert rarasek.resolve_timeout(Some(10), configured) == duration.seconds(10)
 }
 
 pub fn load_project_reports_missing_manifest_test() {
@@ -417,11 +478,22 @@ pub fn e2e_usage_error_exits_with_1_test() {
       opt: [],
     )
 
-  assert string.contains(output, "Could not parse CLI arguments")
+  assert string.contains(
+    output,
+    "timeout must be a positive number of seconds, got 0",
+  )
 }
 
 pub fn e2e_list_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let gleam_toml_path = filepath.join(root_dir, "gleam.toml")
+  let assert Ok(gleam_toml) = simplifile.read(gleam_toml_path)
+  let assert Ok(_) =
+    simplifile.write(
+      to: gleam_toml_path,
+      contents: gleam_toml <> "\n[tool.rarasek]\ntimeout_seconds = 7\n",
+    )
 
   // Make the tests fail to verify that `--list` doesn't run them.
   let test_path = filepath.join(root_dir, "test/e2e_test.gleam")
@@ -447,6 +519,32 @@ pub fn e2e_list_test() {
 
   let assert Ok(False) =
     simplifile.is_directory(filepath.join(root_dir, ".rarasek"))
+}
+
+pub fn e2e_invalid_config_exits_with_1_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let gleam_toml_path = filepath.join(root_dir, "gleam.toml")
+  let assert Ok(gleam_toml) = simplifile.read(gleam_toml_path)
+  let assert Ok(_) =
+    simplifile.write(
+      to: gleam_toml_path,
+      contents: gleam_toml <> "\n[tool.rarasek]\ntimeout_seconds = 0\n",
+    )
+
+  let assert Error(#(1, output)) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(output, "Invalid configuration")
+  assert string.contains(
+    output,
+    "timeout_seconds must be a positive integer, got 0",
+  )
 }
 
 pub fn exit_code_test() {

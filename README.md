@@ -82,6 +82,17 @@ src/my_project/my_project.gleam:87:22 replace + with /
 
 The mutation report is written to stdout. Progress, status and error messages are written to stderr.
 
+## Configuration
+
+Options are read from your project's `gleam.toml` under `[tool.rarasek]`:
+
+```toml
+[tool.rarasek]
+timeout_seconds = 10
+```
+
+- `timeout_seconds`: Maximum time in seconds for each mutant's test run (default: 30). The `--timeout` CLI flag takes precedence.
+
 ## Limitations
 
 **Only binary operations are mutated**
@@ -102,11 +113,7 @@ You might want to ignore some functions from mutation. This is not implemented.
 
 **Timeout**
 
-Each mutant's test run is limited to 30 seconds by default. Mutants whose tests do not finish in time are killed and reported as timed out. Configure the limit (in seconds) with `--timeout`:
-
-```sh
-gleam run -m rarasek -- --timeout=10
-```
+Each mutant's test run is limited to 30 seconds by default. Mutants whose tests do not finish in time are killed and reported as timed out. See [Configuration](#configuration) for changing the limit.
 
 ## What's rarášek?
 

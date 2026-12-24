@@ -8,11 +8,14 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import glint
+import rarasek/config
 import rarasek/printer
 import rarasek/process
 import shellout
 import simplifile
+import snag
 import tom
 
 pub type RarasekError {
@@ -34,7 +37,7 @@ pub type RarasekError {
   CannotRunBaselineTests(error_code: Int, output: String)
   CannotCollectGleamSourceFiles(reason: simplifile.FileError)
   CannotReadGleamSourceFiles(reason: simplifile.FileError)
-  CannotParseCliArguments(reason: String)
+  InvalidConfig(path: String, reason: String)
 }
 
 fn error_to_string(error: RarasekError) -> String {
@@ -76,8 +79,8 @@ fn error_to_string(error: RarasekError) -> String {
     CannotReadGleamSourceFiles(reason:) ->
       "Could not read the Gleam source files: "
       <> simplifile.describe_error(reason)
-    CannotParseCliArguments(reason:) ->
-      "Could not parse CLI arguments: " <> reason
+    InvalidConfig(path:, reason:) ->
+      "Invalid configuration in " <> path <> ": " <> reason
   }
 }
 
@@ -104,16 +107,20 @@ pub fn main() -> Nil {
 }
 
 fn timeout_flag() -> glint.Flag(Int) {
-  let default_seconds = default_mutation_timeout_ms / 1000
-
   glint.int_flag("timeout")
-  |> glint.flag_default(default_seconds)
   |> glint.flag_help(
-    "Maximum time in seconds for each mutant's test run"
-    <> " (default: "
-    <> int.to_string(default_seconds)
-    <> ")",
+    "Maximum time in seconds for each mutant's test run (default: 30)",
   )
+  |> glint.flag_constraint(fn(seconds) {
+    case seconds > 0 {
+      True -> Ok(seconds)
+      False ->
+        snag.error(
+          "timeout must be a positive number of seconds, got "
+          <> int.to_string(seconds),
+        )
+    }
+  })
 }
 
 fn list_flag() -> glint.Flag(Bool) {
@@ -130,29 +137,24 @@ fn command_rarasek() -> glint.Command(Nil) {
 
   use _, _, flags <- glint.command()
 
-  let assert Ok(timeout_seconds) = timeout(flags)
+  let cli_timeout_seconds = case timeout(flags) {
+    Ok(seconds) -> Some(seconds)
+    Error(_) -> None
+  }
   let assert Ok(list_only) = list(flags)
 
   let printer = printer.new()
 
   let res = {
-    use timeout_seconds <- result.try(case timeout_seconds > 0 {
-      True -> Ok(timeout_seconds)
-      False ->
-        Error(CannotParseCliArguments(
-          reason: "timeout must be a positive number of seconds, got "
-          <> int.to_string(timeout_seconds),
-        ))
-    })
-
-    let timeout_ms = timeout_seconds * 1000
-
     use root <- result.try(
       find_root()
       |> result.map_error(fn(reason) { CannotFindProjectRoot(reason:) }),
     )
 
     use project <- result.try(load_project(root))
+
+    let timeout = resolve_timeout(cli_timeout_seconds, project.config)
+    let timeout_ms = duration.to_milliseconds(timeout)
 
     case list_only {
       True -> {
@@ -279,14 +281,28 @@ fn normalize_newlines(content: String) -> String {
   string.replace(in: content, each: "\r\n", with: "\n")
 }
 
-pub opaque type Project {
+pub type Project {
   Project(
     root: String,
     gleam_toml_path: String,
     gleam_toml: ParsedToml,
     manifest_toml_path: String,
     manifest_toml: ParsedToml,
+    config: config.Config,
   )
+}
+
+/// Resolves the timeout for each mutant's test run.
+///
+/// The CLI value takes precedence over the project configuration.
+pub fn resolve_timeout(
+  cli_timeout_seconds: Option(Int),
+  project_config: config.Config,
+) -> duration.Duration {
+  case cli_timeout_seconds {
+    Some(seconds) -> duration.seconds(seconds)
+    None -> project_config.timeout
+  }
 }
 
 pub opaque type ParsedToml {
@@ -307,6 +323,13 @@ pub fn load_project(root: String) -> Result(Project, RarasekError) {
     content: gleam_toml,
   ))
 
+  use project_config <- result.try(
+    config.from_gleam_toml(gleam_toml.content)
+    |> result.map_error(fn(reason) {
+      InvalidConfig(path: gleam_toml_path, reason:)
+    }),
+  )
+
   use manifest_toml <- result.try(read_project_file(manifest_toml_path))
   use manifest_toml <- result.try(parse_toml(
     path: manifest_toml_path,
@@ -322,6 +345,7 @@ pub fn load_project(root: String) -> Result(Project, RarasekError) {
     gleam_toml:,
     manifest_toml_path:,
     manifest_toml:,
+    config: project_config,
   ))
 }
 
