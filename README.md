@@ -89,9 +89,11 @@ Options are read from your project's `gleam.toml` under `[tool.rarasek]`:
 ```toml
 [tool.rarasek]
 timeout_seconds = 10
+exclude_globs = ["src/generated/**"]
 ```
 
 - `timeout_seconds`: Maximum time in seconds for each mutant's test run (default: 30). The `--timeout` CLI flag takes precedence.
+- `exclude_globs`: List of glob patterns for files that should not be mutated (default: none). Patterns are matched against paths relative to the project root (for example `src/generated/**`) and relative to `src/` (for example `generated/**`). `*`, `**`, `?`, and character classes like `[a-z]` are supported. Excluded files are still compiled and tested, but no mutants are generated for them.
 
 ## Limitations
 

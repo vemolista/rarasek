@@ -8,6 +8,7 @@ import gleam/time/duration
 import gleeunit
 import rarasek
 import rarasek/config
+import rarasek/glob
 import shellout
 import simplifile
 import temporary
@@ -51,6 +52,71 @@ pub fn gather_gleam_files_test() {
     })
     |> list.length
     == 2
+}
+
+pub fn glob_matches_test() {
+  assert glob.matches("src/main.gleam", "src/main.gleam")
+  assert !glob.matches("src/main.gleam", "src/other.gleam")
+
+  assert glob.matches("src/*.gleam", "src/main.gleam")
+  assert !glob.matches("src/*.gleam", "src/nested/main.gleam")
+
+  assert glob.matches("src/**/*.gleam", "src/main.gleam")
+  assert glob.matches("src/**/*.gleam", "src/nested/main.gleam")
+  assert glob.matches("src/**/*.gleam", "src/a/b/main.gleam")
+  assert !glob.matches("src/**/*.gleam", "test/main.gleam")
+
+  assert glob.matches("**/main.gleam", "main.gleam")
+  assert glob.matches("**/main.gleam", "src/nested/main.gleam")
+  assert !glob.matches("**/main.gleam", "src/nested/remain.gleam")
+
+  assert glob.matches("src/mod?.gleam", "src/mod1.gleam")
+  assert !glob.matches("src/mod?.gleam", "src/mod12.gleam")
+
+  assert glob.matches("src/[ab].gleam", "src/a.gleam")
+  assert !glob.matches("src/[ab].gleam", "src/c.gleam")
+  assert glob.matches("src/[!ab].gleam", "src/c.gleam")
+  assert !glob.matches("src/[!ab].gleam", "src/a.gleam")
+  assert glob.matches("src/[a-z].gleam", "src/m.gleam")
+
+  assert glob.matches("src/*.gleam", "./src/main.gleam")
+  assert glob.matches("src\\*.gleam", "src/main.gleam")
+}
+
+pub fn filter_excluded_files_test() {
+  let files = [
+    "./src/main.gleam",
+    "./src/generated/a.gleam",
+    "./src/generated/deep/b.gleam",
+    "./src/keep.gleam",
+    "./src/keep_ffi.gleam",
+  ]
+
+  assert rarasek.filter_excluded_files(
+      files,
+      directory: "./src",
+      exclude_globs: ["src/generated/**", "**/*_ffi.gleam"],
+    )
+    == ["./src/main.gleam", "./src/keep.gleam"]
+
+  assert rarasek.filter_excluded_files(
+      files,
+      directory: "./src",
+      exclude_globs: ["generated/*.gleam"],
+    )
+    == [
+      "./src/main.gleam",
+      "./src/generated/deep/b.gleam",
+      "./src/keep.gleam",
+      "./src/keep_ffi.gleam",
+    ]
+
+  assert rarasek.filter_excluded_files(
+      files,
+      directory: "./src",
+      exclude_globs: [],
+    )
+    == files
 }
 
 // pub fn some_e2e_test() {
@@ -271,6 +337,7 @@ rarasek = { path = \"../../\" }
 pub fn load_project_test() {
   let assert Ok(project) = rarasek.load_project("./fixtures/sanity_project")
   assert project.config.timeout == config.default_timeout()
+  assert project.config.exclude_globs == []
 }
 
 pub fn load_project_reads_tool_rarasek_config_test() {
@@ -278,12 +345,17 @@ pub fn load_project_reads_tool_rarasek_config_test() {
 
   write_project(
     root:,
-    gleam_toml: "name = \"configured\"\nversion = \"1.0.0\"\n\n[tool.rarasek]\ntimeout_seconds = 7\n",
+    gleam_toml: "name = \"configured\"\nversion = \"1.0.0\"\n\n[tool.rarasek]\ntimeout_seconds = 7\nexclude_globs = [\"src/generated/**\", \"**/*_ffi.gleam\"]\n",
     manifest_toml: "packages = []\n",
   )
 
   let assert Ok(project) = rarasek.load_project(root)
   assert project.config.timeout == duration.seconds(7)
+  assert project.config.exclude_globs
+    == [
+      "src/generated/**",
+      "**/*_ffi.gleam",
+    ]
 }
 
 pub fn load_project_rejects_invalid_tool_rarasek_config_test() {
@@ -315,6 +387,24 @@ pub fn load_project_rejects_invalid_tool_rarasek_config_test() {
 
   write_project(
     root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool.rarasek]\nexclude_globs = \"src/**\"\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(reason:, ..)) =
+    rarasek.load_project(root)
+  assert string.contains(reason, "exclude_globs must be Array, got String")
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool.rarasek]\nexclude_globs = [\"src/**\", 1]\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(reason:, ..)) =
+    rarasek.load_project(root)
+  assert string.contains(reason, "exclude_globs must be an array of strings")
+
+  write_project(
+    root:,
     gleam_toml: "name = \"invalid\"\n\n[tool]\nrarasek = \"nope\"\n",
     manifest_toml:,
   )
@@ -324,7 +414,8 @@ pub fn load_project_rejects_invalid_tool_rarasek_config_test() {
 }
 
 pub fn resolve_timeout_prefers_cli_over_config_test() {
-  let configured = config.Config(timeout: duration.seconds(5))
+  let configured =
+    config.Config(timeout: duration.seconds(5), exclude_globs: [])
 
   assert rarasek.resolve_timeout(None, configured) == duration.seconds(5)
   assert rarasek.resolve_timeout(Some(10), configured) == duration.seconds(10)
@@ -519,6 +610,46 @@ pub fn e2e_list_test() {
 
   let assert Ok(False) =
     simplifile.is_directory(filepath.join(root_dir, ".rarasek"))
+}
+
+pub fn e2e_list_excludes_configured_globs_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/excluded.gleam"),
+      contents: "pub fn excluded() -> Int {\n  1 + 1\n}\n",
+    )
+
+  let assert Ok(_) =
+    simplifile.create_directory_all(filepath.join(root_dir, "src/generated"))
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/generated/nested.gleam"),
+      contents: "pub fn nested() -> Int {\n  1 + 1\n}\n",
+    )
+
+  let gleam_toml_path = filepath.join(root_dir, "gleam.toml")
+  let assert Ok(gleam_toml) = simplifile.read(gleam_toml_path)
+  let assert Ok(_) =
+    simplifile.write(
+      to: gleam_toml_path,
+      contents: gleam_toml
+        <> "\n[tool.rarasek]\nexclude_globs = [\"src/excluded.gleam\", \"src/generated/**\"]\n",
+    )
+
+  let assert Ok(output) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek", "--", "--list"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
+  assert !string.contains(output, "excluded.gleam")
+  assert !string.contains(output, "nested.gleam")
 }
 
 pub fn e2e_invalid_config_exits_with_1_test() {

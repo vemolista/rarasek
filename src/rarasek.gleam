@@ -11,6 +11,7 @@ import gleam/string
 import gleam/time/duration
 import glint
 import rarasek/config
+import rarasek/glob
 import rarasek/printer
 import rarasek/process
 import shellout
@@ -158,9 +159,10 @@ fn command_rarasek() -> glint.Command(Nil) {
 
     case list_only {
       True -> {
-        use source_files <- result.try(
-          collect_source_files(filepath.join(root, "src")),
-        )
+        use source_files <- result.try(collect_source_files(
+          filepath.join(root, "src"),
+          project.config.exclude_globs,
+        ))
 
         let mutants = discover_mutants(source_files)
 
@@ -199,9 +201,10 @@ fn command_rarasek() -> glint.Command(Nil) {
           }),
         )
 
-        use source_files <- result.try(
-          collect_source_files(filepath.join(copy_path, "/src")),
-        )
+        use source_files <- result.try(collect_source_files(
+          filepath.join(copy_path, "/src"),
+          project.config.exclude_globs,
+        ))
 
         printer.println_error(
           printer,
@@ -248,14 +251,59 @@ fn command_rarasek() -> glint.Command(Nil) {
 
 fn collect_source_files(
   directory: String,
+  exclude_globs: List(String),
 ) -> Result(List(SourceFile), RarasekError) {
   use file_paths <- result.try(
     gather_gleam_files(directory)
     |> result.map_error(fn(reason) { CannotCollectGleamSourceFiles(reason:) }),
   )
 
+  let file_paths = filter_excluded_files(file_paths, directory:, exclude_globs:)
+
   list.try_map(over: file_paths, with: source_file_from_path)
   |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) })
+}
+
+/// Removes files whose path matches any of the given glob patterns.
+///
+/// Patterns are matched both against the path relative to the project root
+/// (for example `src/generated/foo.gleam`) and against the path relative to
+/// the source directory (for example `generated/foo.gleam`).
+pub fn filter_excluded_files(
+  files: List(String),
+  directory directory: String,
+  exclude_globs exclude_globs: List(String),
+) -> List(String) {
+  case list.is_empty(exclude_globs) {
+    True -> files
+    False ->
+      list.filter(files, fn(path) {
+        let relative_path = relative_to_directory(path, directory)
+        let root_relative_path = "src/" <> relative_path
+
+        !list.any(exclude_globs, fn(pattern) {
+          glob.matches(pattern, root_relative_path)
+          || glob.matches(pattern, relative_path)
+        })
+      })
+  }
+}
+
+fn relative_to_directory(path: String, directory: String) -> String {
+  let relative_segments =
+    drop_path_prefix(filepath.split(path), filepath.split(directory))
+
+  string.join(relative_segments, "/")
+}
+
+fn drop_path_prefix(path: List(String), prefix: List(String)) -> List(String) {
+  case path, prefix {
+    [segment, ..path_rest], [expected, ..prefix_rest] if segment == expected ->
+      drop_path_prefix(path_rest, prefix_rest)
+    [], [] -> []
+    _, [] -> path
+    _, _ -> path
+  }
 }
 
 fn discover_mutants(source_files: List(SourceFile)) -> List(Mutant) {
