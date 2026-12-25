@@ -1,3 +1,118 @@
-pub type Error {
-  Error
+import glance
+import gleam/int
+import gleam/list
+import gleam/result
+import gleam/string
+import simplifile
+import tom
+
+pub type RarasekError {
+  CannotFindProjectRoot(reason: simplifile.FileError)
+  CannotReadProjectFile(path: String, reason: simplifile.FileError)
+  CannotParseToml(path: String, reason: tom.ParseError)
+  CannotFindProjectDirectory(path: String)
+  CannotCheckProjectDirectory(path: String, reason: simplifile.FileError)
+  CannotSetupMutationProject(
+    target_directory: String,
+    reason: simplifile.FileError,
+    detail: String,
+  )
+  CannotRewritePathDependencies(path: String)
+  CannotWriteRewrittenPathDependencies(
+    path: String,
+    reason: simplifile.FileError,
+  )
+  CannotRunBaselineTests(error_code: Int, output: String)
+  CannotCollectGleamSourceFiles(reason: simplifile.FileError)
+  CannotReadGleamSourceFiles(reason: simplifile.FileError)
+  CannotParseGleamSourceFiles(errors: List(SourceParseError))
+  InvalidConfig(path: String, reason: String)
+}
+
+pub type SourceParseError {
+  SourceParseError(path: String, reason: glance.Error)
+}
+
+pub fn describe(error: RarasekError) -> String {
+  case error {
+    CannotFindProjectRoot(reason:) ->
+      "Could not find the project root: " <> simplifile.describe_error(reason)
+    CannotReadProjectFile(path:, reason:) ->
+      "Could not read " <> path <> ": " <> simplifile.describe_error(reason)
+    CannotParseToml(path:, reason:) ->
+      "Could not parse " <> path <> ": " <> parse_error_to_string(reason)
+    CannotFindProjectDirectory(path:) ->
+      "Could not find the project directory " <> path
+    CannotCheckProjectDirectory(path:, reason:) ->
+      "Could not check the project directory "
+      <> path
+      <> ": "
+      <> simplifile.describe_error(reason)
+    CannotSetupMutationProject(target_directory:, reason:, detail:) ->
+      "Could not set up the mutation project in "
+      <> target_directory
+      <> ": "
+      <> simplifile.describe_error(reason)
+      <> " ("
+      <> detail
+      <> ")"
+    CannotRewritePathDependencies(path:) ->
+      "Could not rewrite path dependency " <> path
+    CannotWriteRewrittenPathDependencies(path:, reason:) ->
+      "Could not write " <> path <> ": " <> simplifile.describe_error(reason)
+    CannotRunBaselineTests(error_code:, output:) ->
+      "Baseline tests failed with exit code "
+      <> int.to_string(error_code)
+      <> ":\n"
+      <> output
+    CannotCollectGleamSourceFiles(reason:) ->
+      "Could not collect the Gleam source files: "
+      <> simplifile.describe_error(reason)
+    CannotReadGleamSourceFiles(reason:) ->
+      "Could not read the Gleam source files: "
+      <> simplifile.describe_error(reason)
+    CannotParseGleamSourceFiles(errors:) -> {
+      let details =
+        errors
+        |> list.map(fn(error) {
+          "  "
+          <> relative_to_src(error.path)
+          <> ": "
+          <> glance_error_to_string(error.reason)
+        })
+        |> string.join(with: "\n")
+
+      "Could not parse the following Gleam source files:\n" <> details
+    }
+    InvalidConfig(path:, reason:) ->
+      "Invalid configuration in " <> path <> ": " <> reason
+  }
+}
+
+fn glance_error_to_string(error: glance.Error) -> String {
+  case error {
+    glance.UnexpectedEndOfInput -> "unexpected end of input"
+    glance.UnexpectedToken(token:, position:) ->
+      "unexpected token "
+      <> string.inspect(token)
+      <> " at byte offset "
+      <> int.to_string(position.byte_offset)
+  }
+}
+
+fn parse_error_to_string(error: tom.ParseError) -> String {
+  case error {
+    tom.Unexpected(got:, expected:) ->
+      "unexpected " <> got <> ", expected " <> expected
+    tom.KeyAlreadyInUse(key:) ->
+      "key " <> string.join(key, ".") <> " is already in use"
+  }
+}
+
+fn relative_to_src(path: String) -> String {
+  let parts = string.split(path, on: "/src/")
+  case parts {
+    [_, ..] -> "src/" <> result.unwrap(list.last(parts), or: "")
+    _ -> path
+  }
 }

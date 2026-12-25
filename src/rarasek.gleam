@@ -2,7 +2,6 @@ import argv
 import filepath
 import glance
 import gleam/bit_array
-import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -11,117 +10,14 @@ import gleam/string
 import gleam/time/duration
 import glint
 import rarasek/config
+import rarasek/error
 import rarasek/glob
 import rarasek/printer
 import rarasek/process
+import rarasek/project
 import shellout
 import simplifile
 import snag
-import tom
-
-pub type RarasekError {
-  CannotFindProjectRoot(reason: simplifile.FileError)
-  CannotReadProjectFile(path: String, reason: simplifile.FileError)
-  CannotParseToml(path: String, reason: tom.ParseError)
-  CannotFindProjectDirectory(path: String)
-  CannotCheckProjectDirectory(path: String, reason: simplifile.FileError)
-  CannotSetupMutationProject(
-    target_directory: String,
-    reason: simplifile.FileError,
-    detail: String,
-  )
-  CannotRewritePathDependencies(reason: simplifile.FileError)
-  CannotWriteRewrittenPathDependencies(
-    path: String,
-    reason: simplifile.FileError,
-  )
-  CannotRunBaselineTests(error_code: Int, output: String)
-  CannotCollectGleamSourceFiles(reason: simplifile.FileError)
-  CannotReadGleamSourceFiles(reason: simplifile.FileError)
-  CannotParseGleamSourceFiles(errors: List(SourceParseError))
-  InvalidConfig(path: String, reason: String)
-}
-
-pub type SourceParseError {
-  SourceParseError(path: String, reason: glance.Error)
-}
-
-fn error_to_string(error: RarasekError) -> String {
-  case error {
-    CannotFindProjectRoot(reason:) ->
-      "Could not find the project root: " <> simplifile.describe_error(reason)
-    CannotReadProjectFile(path:, reason:) ->
-      "Could not read " <> path <> ": " <> simplifile.describe_error(reason)
-    CannotParseToml(path:, reason:) ->
-      "Could not parse " <> path <> ": " <> parse_error_to_string(reason)
-    CannotFindProjectDirectory(path:) ->
-      "Could not find the project directory " <> path
-    CannotCheckProjectDirectory(path:, reason:) ->
-      "Could not check the project directory "
-      <> path
-      <> ": "
-      <> simplifile.describe_error(reason)
-    CannotSetupMutationProject(target_directory:, reason:, detail:) ->
-      "Could not set up the mutation project in "
-      <> target_directory
-      <> ": "
-      <> simplifile.describe_error(reason)
-      <> " ("
-      <> detail
-      <> ")"
-    CannotRewritePathDependencies(reason:) ->
-      "Could not rewrite path dependencies: "
-      <> simplifile.describe_error(reason)
-    CannotWriteRewrittenPathDependencies(path:, reason:) ->
-      "Could not write " <> path <> ": " <> simplifile.describe_error(reason)
-    CannotRunBaselineTests(error_code:, output:) ->
-      "Baseline tests failed with exit code "
-      <> int.to_string(error_code)
-      <> ":\n"
-      <> output
-    CannotCollectGleamSourceFiles(reason:) ->
-      "Could not collect the Gleam source files: "
-      <> simplifile.describe_error(reason)
-    CannotReadGleamSourceFiles(reason:) ->
-      "Could not read the Gleam source files: "
-      <> simplifile.describe_error(reason)
-    CannotParseGleamSourceFiles(errors:) -> {
-      let details =
-        errors
-        |> list.map(fn(error) {
-          "  "
-          <> relative_to_src(error.path)
-          <> ": "
-          <> glance_error_to_string(error.reason)
-        })
-        |> string.join(with: "\n")
-
-      "Could not parse the following Gleam source files:\n" <> details
-    }
-    InvalidConfig(path:, reason:) ->
-      "Invalid configuration in " <> path <> ": " <> reason
-  }
-}
-
-fn glance_error_to_string(error: glance.Error) -> String {
-  case error {
-    glance.UnexpectedEndOfInput -> "unexpected end of input"
-    glance.UnexpectedToken(token:, position:) ->
-      "unexpected token "
-      <> string.inspect(token)
-      <> " at byte offset "
-      <> int.to_string(position.byte_offset)
-  }
-}
-
-fn parse_error_to_string(error: tom.ParseError) -> String {
-  case error {
-    tom.Unexpected(got:, expected:) ->
-      "unexpected " <> got <> ", expected " <> expected
-    tom.KeyAlreadyInUse(key:) ->
-      "key " <> string.join(key, ".") <> " is already in use"
-  }
-}
 
 pub fn main() -> Nil {
   let args = argv.load().arguments
@@ -183,21 +79,17 @@ fn command_rarasek() -> glint.Command(Nil) {
   let printer = printer.new()
 
   let res = {
-    use root <- result.try(
-      find_root()
-      |> result.map_error(fn(reason) { CannotFindProjectRoot(reason:) }),
-    )
+    use root <- result.try(project.find_root())
+    use loaded <- result.try(project.load(root))
 
-    use project <- result.try(load_project(root))
-
-    let timeout = resolve_timeout(cli_timeout_seconds, project.config)
+    let timeout = resolve_timeout(cli_timeout_seconds, loaded.config)
     let timeout_ms = duration.to_milliseconds(timeout)
 
     case list_only {
       True -> {
         use source_files <- result.try(collect_source_files(
-          filepath.join(root, "src"),
-          project.config.exclude_globs,
+          filepath.join(loaded.root, "src"),
+          loaded.config.exclude_globs,
         ))
 
         use mutants <- result.try(discover_mutants(source_files))
@@ -210,39 +102,20 @@ fn command_rarasek() -> glint.Command(Nil) {
       }
 
       False -> {
-        let copy_path = filepath.join(root, ".rarasek")
-
-        use _ <- result.try(setup_mutation_project(
-          root,
-          project.config.also_copy,
-        ))
-
-        use #(gleam_toml, manifest_toml) <- result.try(
-          rewrite_relative_dependencies(project:, target: copy_path),
-        )
-
-        use _ <- result.try(write_rewritten_file(
-          path: filepath.join(copy_path, "gleam.toml"),
-          contents: gleam_toml,
-        ))
-
-        use _ <- result.try(write_rewritten_file(
-          path: filepath.join(copy_path, "manifest.toml"),
-          contents: manifest_toml,
-        ))
+        use copy_path <- result.try(project.setup_for_mutation(loaded))
 
         // Confirm that the test suite will pass before any mutations
         use _ <- result.try(
           shellout.command(run: "gleam", with: ["test"], in: copy_path, opt: [])
-          |> result.map_error(fn(error) {
-            let #(error_code, output) = error
-            CannotRunBaselineTests(error_code:, output:)
+          |> result.map_error(fn(failure) {
+            let #(error_code, output) = failure
+            error.CannotRunBaselineTests(error_code:, output:)
           }),
         )
 
         use source_files <- result.try(collect_source_files(
-          filepath.join(copy_path, "/src"),
-          project.config.exclude_globs,
+          filepath.join(copy_path, "src"),
+          loaded.config.exclude_globs,
         ))
 
         printer.println_error(
@@ -277,7 +150,7 @@ fn command_rarasek() -> glint.Command(Nil) {
     }
 
     Error(error) -> {
-      printer.error(printer, error_to_string(error))
+      printer.error(printer, error.describe(error))
       shellout.exit(1)
     }
   }
@@ -286,16 +159,18 @@ fn command_rarasek() -> glint.Command(Nil) {
 fn collect_source_files(
   directory: String,
   exclude_globs: List(String),
-) -> Result(List(SourceFile), RarasekError) {
+) -> Result(List(SourceFile), error.RarasekError) {
   use file_paths <- result.try(
     gather_gleam_files(directory)
-    |> result.map_error(fn(reason) { CannotCollectGleamSourceFiles(reason:) }),
+    |> result.map_error(fn(reason) {
+      error.CannotCollectGleamSourceFiles(reason:)
+    }),
   )
 
   let file_paths = filter_excluded_files(file_paths, directory:, exclude_globs:)
 
   list.try_map(over: file_paths, with: source_file_from_path)
-  |> result.map_error(fn(reason) { CannotReadGleamSourceFiles(reason:) })
+  |> result.map_error(fn(reason) { error.CannotReadGleamSourceFiles(reason:) })
 }
 
 /// Removes files whose path matches any of the given glob patterns.
@@ -342,7 +217,7 @@ fn drop_path_prefix(path: List(String), prefix: List(String)) -> List(String) {
 
 fn discover_mutants(
   source_files: List(SourceFile),
-) -> Result(List(Mutant), RarasekError) {
+) -> Result(List(Mutant), error.RarasekError) {
   let results =
     list.map(source_files, fn(file) { #(file.path, find_mutants(in: file)) })
 
@@ -351,7 +226,7 @@ fn discover_mutants(
     |> list.filter_map(fn(result) {
       let #(path, parsed) = result
       case parsed {
-        Error(reason) -> Ok(SourceParseError(path:, reason:))
+        Error(reason) -> Ok(error.SourceParseError(path:, reason:))
         Ok(_) -> Error(Nil)
       }
     })
@@ -364,7 +239,7 @@ fn discover_mutants(
           result.unwrap(parsed, [])
         }),
       )
-    _ -> Error(CannotParseGleamSourceFiles(errors:))
+    _ -> Error(error.CannotParseGleamSourceFiles(errors:))
   }
 }
 
@@ -379,17 +254,6 @@ fn normalize_newlines(content: String) -> String {
   string.replace(in: content, each: "\r\n", with: "\n")
 }
 
-pub type Project {
-  Project(
-    root: String,
-    gleam_toml_path: String,
-    gleam_toml: ParsedToml,
-    manifest_toml_path: String,
-    manifest_toml: ParsedToml,
-    config: config.Config,
-  )
-}
-
 /// Resolves the timeout for each mutant's test run.
 ///
 /// The CLI value takes precedence over the project configuration.
@@ -400,249 +264,6 @@ pub fn resolve_timeout(
   case cli_timeout_seconds {
     Some(seconds) -> duration.seconds(seconds)
     None -> project_config.timeout
-  }
-}
-
-pub opaque type ParsedToml {
-  ParsedToml(source: String, content: Dict(String, tom.Toml))
-}
-
-/// Loads and validates the Gleam project rooted at `root`.
-///
-/// The project must contain `gleam.toml` and `manifest.toml` with valid TOML,
-/// as well as the `src` and `test` directories.
-pub fn load_project(root: String) -> Result(Project, RarasekError) {
-  let gleam_toml_path = filepath.join(root, "gleam.toml")
-  let manifest_toml_path = filepath.join(root, "manifest.toml")
-
-  use gleam_toml <- result.try(read_project_file(gleam_toml_path))
-  use gleam_toml <- result.try(parse_toml(
-    path: gleam_toml_path,
-    content: gleam_toml,
-  ))
-
-  use project_config <- result.try(
-    config.from_gleam_toml(gleam_toml.content)
-    |> result.map_error(fn(reason) {
-      InvalidConfig(path: gleam_toml_path, reason:)
-    }),
-  )
-
-  use manifest_toml <- result.try(read_project_file(manifest_toml_path))
-  use manifest_toml <- result.try(parse_toml(
-    path: manifest_toml_path,
-    content: manifest_toml,
-  ))
-
-  use _ <- result.try(require_project_directory(filepath.join(root, "src")))
-  use _ <- result.try(require_project_directory(filepath.join(root, "test")))
-
-  Ok(Project(
-    root:,
-    gleam_toml_path:,
-    gleam_toml:,
-    manifest_toml_path:,
-    manifest_toml:,
-    config: project_config,
-  ))
-}
-
-fn read_project_file(path: String) -> Result(String, RarasekError) {
-  simplifile.read(path)
-  |> result.map_error(fn(reason) { CannotReadProjectFile(path:, reason:) })
-}
-
-fn parse_toml(
-  path path: String,
-  content content: String,
-) -> Result(ParsedToml, RarasekError) {
-  use parsed <- result.try(
-    tom.parse(content)
-    |> result.map_error(fn(reason) { CannotParseToml(path:, reason:) }),
-  )
-
-  Ok(ParsedToml(source: content, content: parsed))
-}
-
-fn require_project_directory(path: String) -> Result(Nil, RarasekError) {
-  use is_directory <- result.try(
-    simplifile.is_directory(path)
-    |> result.map_error(fn(reason) {
-      CannotCheckProjectDirectory(path:, reason:)
-    }),
-  )
-
-  case is_directory {
-    True -> Ok(Nil)
-    False -> Error(CannotFindProjectDirectory(path:))
-  }
-}
-
-/// Rewrites every local path dependency in `gleam.toml` and `manifest.toml` so
-/// that it still points to the same package after the project has been copied
-/// into `copy_path`.
-///
-/// Returns the rewritten `gleam.toml` and `manifest.toml` contents.
-pub fn rewrite_relative_dependencies(
-  project project: Project,
-  target copy_path: String,
-) -> Result(#(String, String), RarasekError) {
-  use gleam_toml <- result.try(rewrite_path_dependencies(
-    content: project.gleam_toml,
-    find_path_dependencies: find_gleam_toml_path_dependencies,
-    root: project.root,
-    target: copy_path,
-  ))
-
-  use manifest_toml <- result.try(rewrite_path_dependencies(
-    content: project.manifest_toml,
-    find_path_dependencies: find_manifest_toml_path_dependencies,
-    root: project.root,
-    target: copy_path,
-  ))
-
-  Ok(#(gleam_toml, manifest_toml))
-}
-
-fn rewrite_path_dependencies(
-  content content: ParsedToml,
-  find_path_dependencies find_path_dependencies: fn(ParsedToml) -> List(String),
-  root root: String,
-  target copy_path: String,
-) -> Result(String, RarasekError) {
-  list.try_fold(
-    over: find_path_dependencies(content),
-    from: content.source,
-    with: fn(rewritten, path) {
-      let dependency_root = case filepath.is_absolute(path) {
-        True -> path
-        False -> filepath.join(root, path)
-      }
-
-      use new_path <- result.try(get_path(from: copy_path, to: dependency_root))
-
-      Ok(
-        rewritten
-        |> string.replace("\"" <> path <> "\"", "\"" <> new_path <> "\"")
-        |> string.replace("'" <> path <> "'", "'" <> new_path <> "'"),
-      )
-    },
-  )
-  |> result.map_error(fn(reason) { CannotRewritePathDependencies(reason:) })
-}
-
-fn find_gleam_toml_path_dependencies(parsed: ParsedToml) -> List(String) {
-  let parsed = parsed.content
-  let dependencies =
-    tom.get_table(parsed, ["dependencies"])
-    |> result.unwrap(dict.new())
-
-  // `dev_dependencies` is the canonical spelling. Gleam still accepts the
-  // legacy hyphenated `dev-dependencies`, which older projects use.
-  let dev_dependencies =
-    tom.get_table(parsed, ["dev_dependencies"])
-    |> result.unwrap(dict.new())
-
-  let hyphenated_dev_dependencies =
-    tom.get_table(parsed, ["dev-dependencies"])
-    |> result.unwrap(dict.new())
-
-  [dependencies, dev_dependencies, hyphenated_dev_dependencies]
-  |> list.flat_map(dict.values)
-  |> list.filter_map(dependency_path)
-  |> list.unique
-}
-
-fn find_manifest_toml_path_dependencies(parsed: ParsedToml) -> List(String) {
-  let parsed = parsed.content
-  let packages =
-    tom.get_array(parsed, ["packages"])
-    |> result.unwrap([])
-
-  let requirements =
-    tom.get_table(parsed, ["requirements"])
-    |> result.unwrap(dict.new())
-
-  list.append(packages, dict.values(requirements))
-  |> list.filter_map(dependency_path)
-  |> list.unique
-}
-
-/// Returns the `path` of a local dependency.
-///
-/// This works for dependency entries in both `gleam.toml` and entries in
-/// `manifest.toml`.
-fn dependency_path(dependency: tom.Toml) -> Result(String, Nil) {
-  let fields = case dependency {
-    tom.Table(fields) | tom.InlineTable(fields) -> fields
-    _ -> dict.new()
-  }
-
-  case dict.get(fields, "path") {
-    Ok(tom.String(path)) -> Ok(path)
-    _ -> Error(Nil)
-  }
-}
-
-fn write_rewritten_file(
-  path path: String,
-  contents contents: String,
-) -> Result(Nil, RarasekError) {
-  simplifile.write(to: path, contents:)
-  |> result.map_error(fn(reason) {
-    CannotWriteRewrittenPathDependencies(path:, reason:)
-  })
-}
-
-fn get_path(
-  from start: String,
-  to target: String,
-) -> Result(String, simplifile.FileError) {
-  use start <- result.try(simplifile.resolve(start))
-  use target <- result.try(simplifile.resolve(target))
-
-  let #(up, down) =
-    split_at_common_root(filepath.split(start), filepath.split(target))
-
-  case up, down {
-    [], [] -> Ok(".")
-    _, _ ->
-      up
-      |> list.map(fn(_) { ".." })
-      |> list.append(down)
-      |> string.join("/")
-      |> Ok
-  }
-}
-
-fn split_at_common_root(
-  start: List(String),
-  target: List(String),
-) -> #(List(String), List(String)) {
-  case start, target {
-    [a, ..start], [b, ..target] if a == b -> split_at_common_root(start, target)
-    _, _ -> #(start, target)
-  }
-}
-
-// Returns the path to the project's root.
-//
-// > ⚠️ This assumes that this is only ever run inside a Gleam's project and
-// > sooner or later it will reach a `gleam.toml` file.
-// > Otherwise this will end up in an infinite loop, I think.
-//
-// Credit: birdie by giacomocavalieri
-// https://github.com/giacomocavalieri/birdie/blob/4523e5760d227706af1639d3deb6c80fff4b8c3f/src/birdie/internal/project.gleam#L6-L23
-fn find_root() -> Result(String, simplifile.FileError) {
-  do_find_root(".")
-}
-
-fn do_find_root(path: String) -> Result(String, simplifile.FileError) {
-  let manifest = filepath.join(path, "gleam.toml")
-  case simplifile.is_file(manifest) {
-    Ok(True) -> Ok(path)
-    Ok(False) -> do_find_root(filepath.join(path, ".."))
-    Error(reason) -> Error(reason)
   }
 }
 
@@ -676,130 +297,6 @@ pub fn gather_gleam_files(
     })
 
   Ok(gleam_files)
-}
-
-pub fn setup_mutation_project(
-  root_directory: String,
-  also_copy: List(String),
-) -> Result(Nil, RarasekError) {
-  let target_dir = filepath.join(root_directory, ".rarasek")
-
-  // TODO: Probably can be smarter here rather than throwing the whole dir away?
-  use _ <- result.try(case simplifile.delete(target_dir) {
-    Ok(_) | Error(simplifile.Enoent) -> Ok(Nil)
-    Error(err) ->
-      Error(CannotSetupMutationProject(
-        target_dir,
-        reason: err,
-        detail: "Cannot delete stale .rarasek folder",
-      ))
-  })
-
-  use _ <- result.try(
-    simplifile.create_directory_all(target_dir)
-    |> result.map_error(with: fn(err) {
-      CannotSetupMutationProject(
-        target_dir,
-        reason: err,
-        detail: "Cannot create target directory",
-      )
-    }),
-  )
-
-  use _ <- result.try(
-    simplifile.copy_directory(
-      at: filepath.join(root_directory, "src"),
-      to: filepath.join(target_dir, "src"),
-    )
-    |> result.map_error(with: fn(err) {
-      CannotSetupMutationProject(
-        target_dir,
-        reason: err,
-        detail: "Cannot copy source directory",
-      )
-    }),
-  )
-
-  use _ <- result.try(
-    simplifile.copy_directory(
-      at: filepath.join(root_directory, "test"),
-      to: filepath.join(target_dir, "test"),
-    )
-    |> result.map_error(with: fn(err) {
-      CannotSetupMutationProject(
-        target_dir,
-        reason: err,
-        detail: "Cannot copy test directory",
-      )
-    }),
-  )
-
-  use _ <- result.try(
-    simplifile.copy_file(
-      at: filepath.join(root_directory, "gleam.toml"),
-      to: filepath.join(target_dir, "gleam.toml"),
-    )
-    |> result.map_error(with: fn(err) {
-      CannotSetupMutationProject(
-        target_dir,
-        reason: err,
-        detail: "Cannot copy gleam.toml",
-      )
-    }),
-  )
-
-  use _ <- result.try(
-    simplifile.copy_file(
-      at: filepath.join(root_directory, "manifest.toml"),
-      to: filepath.join(target_dir, "manifest.toml"),
-    )
-    |> result.map_error(with: fn(err) {
-      CannotSetupMutationProject(
-        target_dir,
-        reason: err,
-        detail: "Cannot copy manifest.toml",
-      )
-    }),
-  )
-
-  use _ <- result.try(
-    list.try_each(also_copy, fn(relative_path) {
-      copy_additional_path(root_directory, target_dir, relative_path)
-    }),
-  )
-
-  Ok(Nil)
-}
-
-fn copy_additional_path(
-  root_directory: String,
-  target_dir: String,
-  relative_path: String,
-) -> Result(Nil, RarasekError) {
-  let source_path = filepath.join(root_directory, relative_path)
-  let target_path = filepath.join(target_dir, relative_path)
-
-  let copy_result = {
-    use is_directory <- result.try(simplifile.is_directory(source_path))
-    case is_directory {
-      True -> simplifile.copy_directory(at: source_path, to: target_path)
-      False -> {
-        use _ <- result.try(
-          simplifile.create_directory_all(filepath.directory_name(target_path)),
-        )
-        simplifile.copy_file(at: source_path, to: target_path)
-      }
-    }
-  }
-
-  copy_result
-  |> result.map_error(fn(reason) {
-    CannotSetupMutationProject(
-      target_dir,
-      reason:,
-      detail: "Cannot copy additional path " <> relative_path,
-    )
-  })
 }
 
 pub type Mutant {
