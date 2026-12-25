@@ -176,7 +176,10 @@ fn command_rarasek() -> glint.Command(Nil) {
       False -> {
         let copy_path = filepath.join(root, ".rarasek")
 
-        use _ <- result.try(setup_mutation_project(root))
+        use _ <- result.try(setup_mutation_project(
+          root,
+          project.config.also_copy,
+        ))
 
         use #(gleam_toml, manifest_toml) <- result.try(
           rewrite_relative_dependencies(project:, target: copy_path),
@@ -630,6 +633,7 @@ pub fn gather_gleam_files(
 
 pub fn setup_mutation_project(
   root_directory: String,
+  also_copy: List(String),
 ) -> Result(Nil, RarasekError) {
   let target_dir = filepath.join(root_directory, ".rarasek")
 
@@ -711,7 +715,44 @@ pub fn setup_mutation_project(
     }),
   )
 
+  use _ <- result.try(
+    list.try_each(also_copy, fn(relative_path) {
+      copy_additional_path(root_directory, target_dir, relative_path)
+    }),
+  )
+
   Ok(Nil)
+}
+
+fn copy_additional_path(
+  root_directory: String,
+  target_dir: String,
+  relative_path: String,
+) -> Result(Nil, RarasekError) {
+  let source_path = filepath.join(root_directory, relative_path)
+  let target_path = filepath.join(target_dir, relative_path)
+
+  let copy_result = {
+    use is_directory <- result.try(simplifile.is_directory(source_path))
+    case is_directory {
+      True -> simplifile.copy_directory(at: source_path, to: target_path)
+      False -> {
+        use _ <- result.try(
+          simplifile.create_directory_all(filepath.directory_name(target_path)),
+        )
+        simplifile.copy_file(at: source_path, to: target_path)
+      }
+    }
+  }
+
+  copy_result
+  |> result.map_error(fn(reason) {
+    CannotSetupMutationProject(
+      target_dir,
+      reason:,
+      detail: "Cannot copy additional path " <> relative_path,
+    )
+  })
 }
 
 pub type Mutant {

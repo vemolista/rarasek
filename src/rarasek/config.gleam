@@ -1,3 +1,4 @@
+import filepath
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -6,7 +7,11 @@ import gleam/time/duration
 import tom
 
 pub type Config {
-  Config(timeout: duration.Duration, exclude_globs: List(String))
+  Config(
+    timeout: duration.Duration,
+    exclude_globs: List(String),
+    also_copy: List(String),
+  )
 }
 
 pub fn default_timeout() -> duration.Duration {
@@ -14,7 +19,7 @@ pub fn default_timeout() -> duration.Duration {
 }
 
 pub fn default() -> Config {
-  Config(timeout: default_timeout(), exclude_globs: [])
+  Config(timeout: default_timeout(), exclude_globs: [], also_copy: [])
 }
 
 /// Reads rarasek configuration from a parsed `gleam.toml` document.
@@ -42,18 +47,51 @@ pub fn from_gleam_toml(
       Error("timeout_seconds must be " <> expected <> ", got " <> got)
   })
 
-  use exclude_globs <- result.try(case tom.get_array(table, ["exclude_globs"]) {
+  use exclude_globs <- result.try(parse_string_array(table, "exclude_globs"))
+
+  use also_copy <- result.try(parse_string_array(table, "also_copy"))
+  use also_copy <- result.try(list.try_map(also_copy, validate_also_copy_path))
+
+  Ok(Config(timeout:, exclude_globs:, also_copy:))
+}
+
+fn parse_string_array(
+  table: Dict(String, tom.Toml),
+  key: String,
+) -> Result(List(String), String) {
+  case tom.get_array(table, [key]) {
     Ok(entries) ->
       list.try_map(entries, fn(entry) {
         case entry {
-          tom.String(pattern) -> Ok(pattern)
-          _ -> Error("exclude_globs must be an array of strings")
+          tom.String(value) -> Ok(value)
+          _ -> Error(key <> " must be an array of strings")
         }
       })
     Error(tom.NotFound(_)) -> Ok([])
     Error(tom.WrongType(_, expected:, got:)) ->
-      Error("exclude_globs must be " <> expected <> ", got " <> got)
-  })
+      Error(key <> " must be " <> expected <> ", got " <> got)
+  }
+}
 
-  Ok(Config(timeout:, exclude_globs:))
+fn validate_also_copy_path(path: String) -> Result(String, String) {
+  case
+    string_contains_parent_segment(path)
+    || filepath.is_absolute(path)
+    || path == ""
+    || path == "."
+  {
+    True ->
+      Error(
+        "also_copy paths must be relative to the project root, got \""
+        <> path
+        <> "\"",
+      )
+    False -> Ok(path)
+  }
+}
+
+fn string_contains_parent_segment(path: String) -> Bool {
+  path
+  |> filepath.split()
+  |> list.any(fn(segment) { segment == ".." })
 }

@@ -355,6 +355,7 @@ pub fn load_project_test() {
   let assert Ok(project) = rarasek.load_project("./fixtures/sanity_project")
   assert project.config.timeout == config.default_timeout()
   assert project.config.exclude_globs == []
+  assert project.config.also_copy == []
 }
 
 pub fn load_project_reads_tool_rarasek_config_test() {
@@ -362,7 +363,7 @@ pub fn load_project_reads_tool_rarasek_config_test() {
 
   write_project(
     root:,
-    gleam_toml: "name = \"configured\"\nversion = \"1.0.0\"\n\n[tool.rarasek]\ntimeout_seconds = 7\nexclude_globs = [\"src/generated/**\", \"**/*_ffi.gleam\"]\n",
+    gleam_toml: "name = \"configured\"\nversion = \"1.0.0\"\n\n[tool.rarasek]\ntimeout_seconds = 7\nexclude_globs = [\"src/generated/**\", \"**/*_ffi.gleam\"]\nalso_copy = [\"fixtures\", \"config/settings.json\"]\n",
     manifest_toml: "packages = []\n",
   )
 
@@ -372,6 +373,11 @@ pub fn load_project_reads_tool_rarasek_config_test() {
     == [
       "src/generated/**",
       "**/*_ffi.gleam",
+    ]
+  assert project.config.also_copy
+    == [
+      "fixtures",
+      "config/settings.json",
     ]
 }
 
@@ -428,11 +434,45 @@ pub fn load_project_rejects_invalid_tool_rarasek_config_test() {
   let assert Error(rarasek.InvalidConfig(reason:, ..)) =
     rarasek.load_project(root)
   assert string.contains(reason, "[tool.rarasek] must be a table")
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool.rarasek]\nalso_copy = \"fixtures\"\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(reason:, ..)) =
+    rarasek.load_project(root)
+  assert string.contains(reason, "also_copy must be Array, got String")
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool.rarasek]\nalso_copy = [\"fixtures\", 1]\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(reason:, ..)) =
+    rarasek.load_project(root)
+  assert string.contains(reason, "also_copy must be an array of strings")
+
+  write_project(
+    root:,
+    gleam_toml: "name = \"invalid\"\n\n[tool.rarasek]\nalso_copy = [\"../outside\"]\n",
+    manifest_toml:,
+  )
+  let assert Error(rarasek.InvalidConfig(reason:, ..)) =
+    rarasek.load_project(root)
+  assert string.contains(
+    reason,
+    "also_copy paths must be relative to the project root",
+  )
 }
 
 pub fn resolve_timeout_prefers_cli_over_config_test() {
   let configured =
-    config.Config(timeout: duration.seconds(5), exclude_globs: [])
+    config.Config(
+      timeout: duration.seconds(5),
+      exclude_globs: [],
+      also_copy: [],
+    )
 
   assert rarasek.resolve_timeout(None, configured) == duration.seconds(5)
   assert rarasek.resolve_timeout(Some(10), configured) == duration.seconds(10)
@@ -484,7 +524,8 @@ pub fn setup_mutation_project_rewrites_manifest_path_dependencies_test() {
     )
 
   let assert Ok(project) = rarasek.load_project(project_root)
-  let assert Ok(Nil) = rarasek.setup_mutation_project(project_root)
+  let assert Ok(Nil) =
+    rarasek.setup_mutation_project(project_root, project.config.also_copy)
 
   let assert Ok(#(gleam_toml, manifest_toml)) =
     rarasek.rewrite_relative_dependencies(project:, target: copy_path)
@@ -549,15 +590,72 @@ pub fn setup_mutation_project_test() {
     simplifile.copy_directory(at: "./fixtures/sanity_project", to: root_dir)
 
   // The first setup runs without an existing `.rarasek` folder.
-  let assert Ok(Nil) = rarasek.setup_mutation_project(root_dir)
+  let assert Ok(Nil) = rarasek.setup_mutation_project(root_dir, [])
 
   // A second setup replaces the stale `.rarasek` folder.
-  let assert Ok(Nil) = rarasek.setup_mutation_project(root_dir)
+  let assert Ok(Nil) = rarasek.setup_mutation_project(root_dir, [])
 
   let assert Ok(files) =
     rarasek.gather_gleam_files(filepath.join(root_dir, ".rarasek/src"))
 
   assert !list.is_empty(files)
+}
+
+pub fn setup_mutation_project_copies_also_copy_paths_test() {
+  use root_dir <- temporary.create(temporary.directory())
+
+  let assert Ok(_) =
+    simplifile.copy_directory(at: "./fixtures/sanity_project", to: root_dir)
+
+  let assert Ok(_) =
+    simplifile.create_directory_all(filepath.join(root_dir, "fixtures/nested"))
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "fixtures/nested/data.txt"),
+      contents: "fixture data",
+    )
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "extra.txt"),
+      contents: "extra file",
+    )
+  let assert Ok(_) =
+    simplifile.create_directory_all(filepath.join(root_dir, "config"))
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "config/settings.json"),
+      contents: "{}",
+    )
+
+  let assert Ok(Nil) =
+    rarasek.setup_mutation_project(root_dir, [
+      "fixtures",
+      "extra.txt",
+      "config/settings.json",
+    ])
+
+  let assert Ok(copied_fixture) =
+    simplifile.read(filepath.join(root_dir, ".rarasek/fixtures/nested/data.txt"))
+  let assert Ok(copied_extra) =
+    simplifile.read(filepath.join(root_dir, ".rarasek/extra.txt"))
+  let assert Ok(copied_settings) =
+    simplifile.read(filepath.join(root_dir, ".rarasek/config/settings.json"))
+
+  assert copied_fixture == "fixture data"
+  assert copied_extra == "extra file"
+  assert copied_settings == "{}"
+}
+
+pub fn setup_mutation_project_reports_missing_also_copy_path_test() {
+  use root_dir <- temporary.create(temporary.directory())
+
+  let assert Ok(_) =
+    simplifile.copy_directory(at: "./fixtures/sanity_project", to: root_dir)
+
+  let assert Error(rarasek.CannotSetupMutationProject(detail: detail, ..)) =
+    rarasek.setup_mutation_project(root_dir, ["missing.txt"])
+
+  assert string.contains(detail, "missing.txt")
 }
 
 pub fn e2e_test() {
@@ -717,6 +815,29 @@ pub fn e2e_invalid_config_exits_with_1_test() {
     output,
     "timeout_seconds must be a positive integer, got 0",
   )
+}
+
+pub fn e2e_missing_also_copy_path_exits_with_1_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let gleam_toml_path = filepath.join(root_dir, "gleam.toml")
+  let assert Ok(gleam_toml) = simplifile.read(gleam_toml_path)
+  let assert Ok(_) =
+    simplifile.write(
+      to: gleam_toml_path,
+      contents: gleam_toml
+        <> "\n[tool.rarasek]\nalso_copy = [\"missing.txt\"]\n",
+    )
+
+  let assert Error(#(1, output)) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(output, "Cannot copy additional path missing.txt")
 }
 
 pub fn exit_code_test() {

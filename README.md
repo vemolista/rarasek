@@ -90,10 +90,12 @@ Options are read from your project's `gleam.toml` under `[tool.rarasek]`:
 [tool.rarasek]
 timeout_seconds = 10
 exclude_globs = ["src/generated/**"]
+also_copy = ["fixtures", "priv/data.json"]
 ```
 
 - `timeout_seconds`: Maximum time in seconds for each mutant's test run (default: 30). The `--timeout` CLI flag takes precedence.
 - `exclude_globs`: List of glob patterns for files that should not be mutated (default: none). Patterns are matched against paths relative to the project root (for example `src/generated/**`) and relative to `src/` (for example `generated/**`). `*`, `**`, `?`, and character classes like `[a-z]` are supported. Excluded files are still compiled and tested, but no mutants are generated for them.
+- `also_copy`: List of files or directories, relative to the project root, to copy into `.rarasek` alongside `src/` and `test/` (default: none). Paths are copied after `src/` and `test/`. This is useful when your tests read fixture files using relative paths.
 
 ## Ignoring functions
 
@@ -115,14 +117,6 @@ Ignored functions are still compiled and tested, but no mutants are generated fo
 **Only binary operations are mutated**
 
 The only mutations currently implemented are arithmetic and binary operator replacements, like substituting `+` with `-`. More mutation types will be implemented in the future, potentially revealing more missed mutants.
-
-**Relative file system paths**
-
-To avoid messing with your source files, `rarasek` copies `src/`, `test/`, `gleam.toml` and `manifest.toml` to `.rarasek/{src/, test/, gleam.toml, manifest.toml}`.
-
-If your app or tests rely on relative file system paths (e.g. path to SQLite database), the paths will likely point somewhere else than they are supposed to, and `rarasek` will not work. 
-
-There are ways to fix this, but they have not been implemented yet.
 
 **Timeout**
 
