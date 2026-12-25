@@ -101,10 +101,17 @@ pub fn main() -> Nil {
     glint.new()
     |> glint.as_module
     |> glint.with_name("rarasek")
-    |> glint.pretty_help(glint.default_pretty_help())
+    |> with_pretty_help
     |> glint.add(at: [], do: command_rarasek())
 
   glint.run(cli, args)
+}
+
+fn with_pretty_help(cli: glint.Glint(a)) -> glint.Glint(a) {
+  case printer.stdout_is_terminal() {
+    True -> glint.pretty_help(cli, glint.default_pretty_help())
+    False -> cli
+  }
 }
 
 fn timeout_flag() -> glint.Flag(Int) {
@@ -221,12 +228,7 @@ fn command_rarasek() -> glint.Command(Nil) {
           "mutants identified: " <> list.length(mutants) |> int.to_string,
         )
 
-        let outcomes =
-          printer.with_hidden_cursor(fn() {
-            mutate(printer, copy_path, mutants, timeout_ms)
-          })
-
-        printer.finish_progress(printer)
+        let outcomes = mutate(printer, copy_path, mutants, timeout_ms)
 
         Ok(Some(outcomes))
       }
@@ -1256,83 +1258,26 @@ fn binary_operator_from_glance(
   }
 }
 
-type MutationFoldState {
-  MutationFoldState(
-    mutation_outcomes: List(MutationOutcome),
-    mutants_caught: Int,
-    mutants_missed: Int,
-    mutants_unviable: Int,
-    mutants_timeout: Int,
-  )
-}
-
 pub fn mutate(
   printer: printer.Printer,
   project_root: String,
   mutants: List(Mutant),
   timeout_ms: Int,
 ) -> List(MutationOutcome) {
-  let fold_result =
-    list.fold(
-      over: mutants,
-      from: MutationFoldState(
-        mutation_outcomes: [],
-        mutants_caught: 0,
-        mutants_missed: 0,
-        mutants_unviable: 0,
-        mutants_timeout: 0,
-      ),
-      with: fn(acc: MutationFoldState, mutant) {
-        let outcome = mutate_one(project_root, mutant, timeout_ms)
+  list.fold(over: mutants, from: [], with: fn(outcomes, mutant) {
+    let outcome = mutate_one(project_root, mutant, timeout_ms)
+    printer.println_error(printer, outcome_line(outcome))
+    list.prepend(outcomes, outcome)
+  })
+}
 
-        let mutation_outcomes = list.prepend(acc.mutation_outcomes, outcome)
-        let new_acc = case outcome {
-          Caught(_) ->
-            MutationFoldState(
-              ..acc,
-              mutation_outcomes:,
-              mutants_caught: acc.mutants_caught + 1,
-            )
-          Missed(_) ->
-            MutationFoldState(
-              ..acc,
-              mutation_outcomes:,
-              mutants_missed: acc.mutants_missed + 1,
-            )
-          Unviable(_) ->
-            MutationFoldState(
-              ..acc,
-              mutation_outcomes:,
-              mutants_unviable: acc.mutants_unviable + 1,
-            )
-          Timeout(_) ->
-            MutationFoldState(
-              ..acc,
-              mutation_outcomes:,
-              mutants_timeout: acc.mutants_timeout + 1,
-            )
-        }
-
-        printer.progress(
-          printer,
-          "caught: "
-            <> int.to_string(new_acc.mutants_caught)
-            <> " "
-            <> "missed: "
-            <> int.to_string(new_acc.mutants_missed)
-            <> " "
-            <> "unviable: "
-            <> int.to_string(new_acc.mutants_unviable)
-            <> " "
-            <> "timeout: "
-            <> int.to_string(new_acc.mutants_timeout),
-        )
-
-        new_acc
-      },
-    )
-
-  fold_result.mutation_outcomes
+fn outcome_line(outcome: MutationOutcome) -> String {
+  case outcome {
+    Caught(mutant:) -> "caught " <> describe_mutant(mutant)
+    Missed(mutant:) -> "missed " <> describe_mutant(mutant)
+    Unviable(mutant:) -> "unviable " <> describe_mutant(mutant)
+    Timeout(mutant:) -> "timeout " <> describe_mutant(mutant)
+  }
 }
 
 pub type MutationOutcome {

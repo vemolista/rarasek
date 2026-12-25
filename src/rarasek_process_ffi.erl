@@ -1,12 +1,12 @@
 -module(rarasek_process_ffi).
 
--export([run_with_timeout/4, is_stderr_terminal/0]).
+-export([run_with_timeout/4, is_stdout_terminal/0]).
 
 -define(GRACEFUL_TERMINATION_MS, 200).
 -define(KILL_WAIT_MS, 2000).
 
-is_stderr_terminal() ->
-    try proplists:get_value(terminal, io:getopts(standard_error), false)
+is_stdout_terminal() ->
+    try proplists:get_value(terminal, io:getopts(standard_io), false)
     catch
         _:_ -> false
     end.

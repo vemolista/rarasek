@@ -671,6 +671,7 @@ pub fn e2e_test() {
 
   assert string.contains(output, "Mutation results:")
   assert string.contains(output, "Missed mutants:")
+  assert string.contains(output, "missed src/e2e.gleam:4:5 replace + with -")
 }
 
 pub fn e2e_usage_error_exits_with_1_test() {
@@ -688,6 +689,21 @@ pub fn e2e_usage_error_exits_with_1_test() {
     output,
     "timeout must be a positive number of seconds, got 0",
   )
+}
+
+pub fn e2e_help_has_no_ansi_when_not_a_terminal_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(output) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek", "--", "--help"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(output, "USAGE:")
+  assert !string.contains(output, "\u{1b}[")
 }
 
 pub fn e2e_list_test() {
