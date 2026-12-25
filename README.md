@@ -77,7 +77,7 @@ src/my_project/my_project.gleam:87:22 replace + with /
 ## Exit codes
 
 - `0`: no mutants were missed or timed out.
-- `1`: `rarasek` could not run (invalid arguments, project setup errors, baseline tests failing).
+- `1`: `rarasek` could not run (invalid arguments, project setup errors, source parse errors, baseline tests failing).
 - `2`: at least one mutant was missed or timed out.
 
 The mutation report is written to stdout. Progress, status and error messages are written to stderr.

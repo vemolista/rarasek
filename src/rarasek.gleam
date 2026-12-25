@@ -38,7 +38,12 @@ pub type RarasekError {
   CannotRunBaselineTests(error_code: Int, output: String)
   CannotCollectGleamSourceFiles(reason: simplifile.FileError)
   CannotReadGleamSourceFiles(reason: simplifile.FileError)
+  CannotParseGleamSourceFiles(errors: List(SourceParseError))
   InvalidConfig(path: String, reason: String)
+}
+
+pub type SourceParseError {
+  SourceParseError(path: String, reason: glance.Error)
 }
 
 fn error_to_string(error: RarasekError) -> String {
@@ -80,8 +85,32 @@ fn error_to_string(error: RarasekError) -> String {
     CannotReadGleamSourceFiles(reason:) ->
       "Could not read the Gleam source files: "
       <> simplifile.describe_error(reason)
+    CannotParseGleamSourceFiles(errors:) -> {
+      let details =
+        errors
+        |> list.map(fn(error) {
+          "  "
+          <> relative_to_src(error.path)
+          <> ": "
+          <> glance_error_to_string(error.reason)
+        })
+        |> string.join(with: "\n")
+
+      "Could not parse the following Gleam source files:\n" <> details
+    }
     InvalidConfig(path:, reason:) ->
       "Invalid configuration in " <> path <> ": " <> reason
+  }
+}
+
+fn glance_error_to_string(error: glance.Error) -> String {
+  case error {
+    glance.UnexpectedEndOfInput -> "unexpected end of input"
+    glance.UnexpectedToken(token:, position:) ->
+      "unexpected token "
+      <> string.inspect(token)
+      <> " at byte offset "
+      <> int.to_string(position.byte_offset)
   }
 }
 
@@ -171,7 +200,7 @@ fn command_rarasek() -> glint.Command(Nil) {
           project.config.exclude_globs,
         ))
 
-        let mutants = discover_mutants(source_files)
+        use mutants <- result.try(discover_mutants(source_files))
 
         list.each(mutants, fn(mutant) {
           printer.println(printer, describe_mutant(mutant))
@@ -221,7 +250,7 @@ fn command_rarasek() -> glint.Command(Nil) {
           "source files: " <> list.length(source_files) |> int.to_string,
         )
 
-        let mutants = discover_mutants(source_files)
+        use mutants <- result.try(discover_mutants(source_files))
 
         printer.println_error(
           printer,
@@ -311,16 +340,32 @@ fn drop_path_prefix(path: List(String), prefix: List(String)) -> List(String) {
   }
 }
 
-fn discover_mutants(source_files: List(SourceFile)) -> List(Mutant) {
-  list.fold(over: source_files, from: [], with: fn(acc, file) {
-    let mutants = find_mutants(in: file)
+fn discover_mutants(
+  source_files: List(SourceFile),
+) -> Result(List(Mutant), RarasekError) {
+  let results =
+    list.map(source_files, fn(file) { #(file.path, find_mutants(in: file)) })
 
-    list.prepend(acc, mutants)
-  })
-  |> list.flat_map(with: fn(mutants) {
-    // TODO: log that a source file could not be parsed and no mutants were generated
-    result.unwrap(mutants, or: [])
-  })
+  let errors =
+    results
+    |> list.filter_map(fn(result) {
+      let #(path, parsed) = result
+      case parsed {
+        Error(reason) -> Ok(SourceParseError(path:, reason:))
+        Ok(_) -> Error(Nil)
+      }
+    })
+
+  case errors {
+    [] ->
+      Ok(
+        list.flat_map(results, fn(result) {
+          let #(_, parsed) = result
+          result.unwrap(parsed, [])
+        }),
+      )
+    _ -> Error(CannotParseGleamSourceFiles(errors:))
+  }
 }
 
 fn source_file_from_path(

@@ -743,6 +743,92 @@ pub fn e2e_list_test() {
     simplifile.is_directory(filepath.join(root_dir, ".rarasek"))
 }
 
+pub fn e2e_list_reports_all_parse_failures_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/broken_one.gleam"),
+      contents: "\u{feff}pub fn broken_one() -> Int {\n  1 + 1\n}\n",
+    )
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/broken_two.gleam"),
+      contents: "\u{feff}pub fn broken_two() -> Int {\n  1 + 1\n}\n",
+    )
+
+  let assert Error(#(1, output)) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek", "--", "--list"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(
+    output,
+    "Could not parse the following Gleam source files:",
+  )
+  assert string.contains(output, "src/broken_one.gleam:")
+  assert string.contains(output, "src/broken_two.gleam:")
+  assert string.contains(output, "unexpected token")
+}
+
+pub fn e2e_source_parse_failure_exits_with_1_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/broken.gleam"),
+      contents: "\u{feff}pub fn broken() -> Int {\n  1 + 1\n}\n",
+    )
+
+  let assert Error(#(1, output)) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(
+    output,
+    "Could not parse the following Gleam source files:",
+  )
+  assert string.contains(output, "src/broken.gleam:")
+}
+
+pub fn e2e_list_excludes_files_with_parse_errors_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/broken.gleam"),
+      contents: "\u{feff}pub fn broken() -> Int {\n  1 + 1\n}\n",
+    )
+
+  let gleam_toml_path = filepath.join(root_dir, "gleam.toml")
+  let assert Ok(gleam_toml) = simplifile.read(gleam_toml_path)
+  let assert Ok(_) =
+    simplifile.write(
+      to: gleam_toml_path,
+      contents: gleam_toml
+        <> "\n[tool.rarasek]\nexclude_globs = [\"src/broken.gleam\"]\n",
+    )
+
+  let assert Ok(output) =
+    shellout.command(
+      "gleam",
+      with: ["run", "-m", "rarasek", "--", "--list"],
+      in: root_dir,
+      opt: [],
+    )
+
+  assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
+  assert !string.contains(output, "Could not parse")
+}
+
 pub fn e2e_list_excludes_configured_globs_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
 
