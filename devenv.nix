@@ -30,6 +30,7 @@ in
     just
     dprint
     git
+    buildkite-cli
   ];
 
   profiles = gleamProfiles // otpProfiles;
