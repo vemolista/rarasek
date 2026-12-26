@@ -130,8 +130,12 @@ fn command_rarasek() -> glint.Command(Nil) {
           "mutants identified: " <> list.length(mutants) |> int.to_string,
         )
 
-        let outcomes = mutate(printer, copy_path, mutants, timeout_ms)
-
+        use outcomes <- result.try(mutate(
+          printer,
+          copy_path,
+          mutants,
+          timeout_ms,
+        ))
         Ok(Some(outcomes))
       }
     }
@@ -805,11 +809,11 @@ pub fn mutate(
   project_root: String,
   mutants: List(Mutant),
   timeout_ms: Int,
-) -> List(MutationOutcome) {
-  list.fold(over: mutants, from: [], with: fn(outcomes, mutant) {
-    let outcome = mutate_one(project_root, mutant, timeout_ms)
+) -> Result(List(MutationOutcome), error.RarasekError) {
+  list.try_fold(over: mutants, from: [], with: fn(outcomes, mutant) {
+    use outcome <- result.try(mutate_one(project_root, mutant, timeout_ms))
     printer.println_error(printer, outcome_line(outcome))
-    list.prepend(outcomes, outcome)
+    Ok(list.prepend(outcomes, outcome))
   })
 }
 
@@ -840,21 +844,61 @@ pub fn mutate_one(
   project_root: String,
   mutant: Mutant,
   timeout_ms: Int,
-) -> MutationOutcome {
-  let assert Ok(mutated) =
+) -> Result(MutationOutcome, error.RarasekError) {
+  let path = mutant.source_file.path
+  let original = mutant.source_file.content
+
+  use mutated <- result.try(
     replace_at(
-      mutant.source_file.content,
+      original,
       at: mutant.span.start,
       length: mutant.span.end - mutant.span.start,
       with: replacement(mutant.mutation),
     )
+    |> result.map_error(fn(_) {
+      let #(line, column) = line_column(original, mutant.span.start)
+      error.CannotApplyMutation(
+        path:,
+        line:,
+        column:,
+        mutation: mutation_to_string(mutant.mutation),
+      )
+    }),
+  )
 
-  let assert Ok(_) =
-    simplifile.write(to: mutant.source_file.path, contents: mutated)
+  case simplifile.write(to: path, contents: mutated) {
+    Error(reason) -> {
+      // The write might have partially modified the file before failing, so
+      // make a best-effort attempt to put the original contents back. Report
+      // the write failure as the primary error.
+      let _ = restore_source(path, original)
+      Error(error.CannotWriteMutatedSource(path:, reason:))
+    }
+    Ok(_) -> {
+      let outcome = run_mutant(project_root, mutant, timeout_ms)
 
-  let outcome = case
-    shellout.command("gleam", with: ["check"], in: project_root, opt: [])
-  {
+      use _ <- result.try(restore_source(path, original))
+      Ok(outcome)
+    }
+  }
+}
+
+fn restore_source(
+  path: String,
+  original: String,
+) -> Result(Nil, error.RarasekError) {
+  simplifile.write(to: path, contents: original)
+  |> result.map_error(fn(reason) {
+    error.CannotRestoreSourceFile(path:, reason:)
+  })
+}
+
+fn run_mutant(
+  project_root: String,
+  mutant: Mutant,
+  timeout_ms: Int,
+) -> MutationOutcome {
+  case shellout.command("gleam", with: ["check"], in: project_root, opt: []) {
     Error(_) -> Unviable(mutant)
     Ok(_) -> {
       case
@@ -871,14 +915,6 @@ pub fn mutate_one(
       }
     }
   }
-
-  let assert Ok(_) =
-    simplifile.write(
-      to: mutant.source_file.path,
-      contents: mutant.source_file.content,
-    )
-
-  outcome
 }
 
 /// Returns the process exit code for a mutation run.

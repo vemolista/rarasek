@@ -26,6 +26,9 @@ pub type RarasekError {
   CannotCollectGleamSourceFiles(reason: simplifile.FileError)
   CannotReadGleamSourceFiles(reason: simplifile.FileError)
   CannotParseGleamSourceFiles(errors: List(SourceParseError))
+  CannotApplyMutation(path: String, line: Int, column: Int, mutation: String)
+  CannotWriteMutatedSource(path: String, reason: simplifile.FileError)
+  CannotRestoreSourceFile(path: String, reason: simplifile.FileError)
   InvalidConfig(path: String, reason: String)
 }
 
@@ -84,6 +87,25 @@ pub fn describe(error: RarasekError) -> String {
 
       "Could not parse the following Gleam source files:\n" <> details
     }
+    CannotApplyMutation(path:, line:, column:, mutation:) ->
+      "Could not apply the mutation "
+      <> mutation
+      <> " at "
+      <> relative_to_src(path)
+      <> ":"
+      <> int.to_string(line)
+      <> ":"
+      <> int.to_string(column)
+    CannotWriteMutatedSource(path:, reason:) ->
+      "Could not write the mutated source "
+      <> path
+      <> ": "
+      <> simplifile.describe_error(reason)
+    CannotRestoreSourceFile(path:, reason:) ->
+      "Could not restore the original source "
+      <> path
+      <> ": "
+      <> simplifile.describe_error(reason)
     InvalidConfig(path:, reason:) ->
       "Invalid configuration in " <> path <> ": " <> reason
   }

@@ -9,6 +9,7 @@ import gleam/time/duration
 import gleeunit
 import rarasek
 import rarasek/config
+import rarasek/error as rarasek_error
 import simplifile
 import temporary
 
@@ -468,6 +469,56 @@ pub fn exit_code_test() {
     == 2
 }
 
+pub fn mutate_one_invalid_span_leaves_source_unchanged_test() {
+  use dir <- temporary.create(temporary.directory())
+  let source_path = filepath.join(dir, "source.gleam")
+  let source = "pub fn add(a, b) { a + b }\n"
+  let assert Ok(_) = simplifile.write(to: source_path, contents: source)
+
+  let mutant =
+    rarasek.Mutant(
+      source_file: rarasek.SourceFile(path: source_path, content: source),
+      span: glance.Span(100, 101),
+      mutation: rarasek.ReplaceBinaryOperator(
+        from: rarasek.Add(rarasek.IntKind),
+        to: rarasek.Subtract(rarasek.IntKind),
+      ),
+    )
+
+  let #(line, column) = rarasek.line_column(source, 100)
+  assert rarasek.mutate_one(dir, mutant, 3000)
+    == Error(rarasek_error.CannotApplyMutation(
+      path: source_path,
+      line:,
+      column:,
+      mutation: "replace + with -",
+    ))
+
+  let assert Ok(contents) = simplifile.read(source_path)
+  assert contents == source
+}
+
+pub fn mutate_one_write_failure_returns_error_test() {
+  use dir <- temporary.create(temporary.directory())
+  // A directory cannot be written as a source file.
+  let source_path = dir
+  let source = "pub fn add(a, b) { a + b }\n"
+
+  let mutant =
+    rarasek.Mutant(
+      source_file: rarasek.SourceFile(path: source_path, content: source),
+      span: glance.Span(23, 24),
+      mutation: rarasek.ReplaceBinaryOperator(
+        from: rarasek.Add(rarasek.IntKind),
+        to: rarasek.Subtract(rarasek.IntKind),
+      ),
+    )
+
+  let assert Error(rarasek_error.CannotWriteMutatedSource(path:, ..)) =
+    rarasek.mutate_one(dir, mutant, 3000)
+  assert path == source_path
+}
+
 pub fn mutate_one_times_out_and_restores_source_test() {
   use root_dir <- fixtures.with_project("./fixtures/sanity_project")
 
@@ -514,7 +565,7 @@ pub fn mutate_one_times_out_and_restores_source_test() {
 
   let assert [mutant] = loop_mutants
 
-  let outcome = rarasek.mutate_one(root_dir, mutant, 3000)
+  let assert Ok(outcome) = rarasek.mutate_one(root_dir, mutant, 3000)
 
   let assert rarasek.Timeout(timed_out_mutant) = outcome
   assert timed_out_mutant == mutant
