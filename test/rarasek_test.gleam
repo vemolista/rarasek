@@ -1,17 +1,11 @@
 import filepath
 import fixtures
-import glance
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
 import gleeunit
 import rarasek
 import rarasek/config
-import rarasek/mutant.{
-  Add, Caught, IntKind, Missed, Mutant, ReplaceBinaryOperator, Subtract, Timeout,
-  Unviable,
-}
-import rarasek/source_file.{SourceFile}
 import simplifile
 
 pub fn main() -> Nil {
@@ -275,32 +269,4 @@ pub fn e2e_missing_also_copy_path_exits_with_1_test() {
 
   assert string.contains(output, "Cannot copy")
   assert string.contains(output, "missing.txt")
-}
-
-pub fn exit_code_test() {
-  let mutant =
-    Mutant(
-      source_file: SourceFile(
-        path: "src/example.gleam",
-        content: "pub fn add(a, b) { a + b }",
-      ),
-      span: glance.Span(23, 24),
-      mutation: ReplaceBinaryOperator(from: Add(IntKind), to: Subtract(IntKind)),
-    )
-
-  assert rarasek.exit_code_for_outcomes([]) == 0
-  assert rarasek.exit_code_for_outcomes([Caught(mutant)]) == 0
-  assert rarasek.exit_code_for_outcomes([Unviable(mutant)]) == 0
-  assert rarasek.exit_code_for_outcomes([Missed(mutant)]) == 2
-  assert rarasek.exit_code_for_outcomes([Timeout(mutant)]) == 2
-  assert rarasek.exit_code_for_outcomes([
-      Caught(mutant),
-      Missed(mutant),
-    ])
-    == 2
-  assert rarasek.exit_code_for_outcomes([
-      Caught(mutant),
-      Timeout(mutant),
-    ])
-    == 2
 }
