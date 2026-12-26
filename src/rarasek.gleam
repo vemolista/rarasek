@@ -59,7 +59,7 @@ fn timeout_flag() -> glint.Flag(Int) {
 fn list_flag() -> glint.Flag(Bool) {
   glint.bool_flag("list")
   |> glint.flag_default(False)
-  |> glint.flag_help("List discovered mutants without running tests")
+  |> glint.flag_help("Run only the discovery phase")
 }
 
 fn command_rarasek() -> glint.Command(Nil) {
