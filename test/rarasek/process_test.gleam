@@ -1,6 +1,7 @@
 import envoy
 import filepath
 import gleam/int
+import gleam/list
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -131,8 +132,8 @@ pub fn process_timeout_kills_descendants_but_not_bystander_test() {
         "echo $$ > \"$1/root.pid\"; "
         <> "sleep 30 & child=$!; "
         <> "echo \"$child\" > \"$1/child.pid\"; "
-        <> "ps -o pgid= -p $$ > \"$1/root.pgid\"; "
-        <> "ps -o pgid= -p \"$child\" > \"$1/child.pgid\"; "
+        <> "ps -A -o pid=,pgid= | awk -v p=$$ '$1 == p { print $2 }' > \"$1/root.pgid\"; "
+        <> "ps -A -o pid=,pgid= | awk -v p=$child '$1 == p { print $2 }' > \"$1/child.pgid\"; "
         <> "wait"
 
       let result =
@@ -201,17 +202,31 @@ fn elapsed_ms(start: timestamp.Timestamp) -> Int {
 }
 
 fn pid_alive(pid: Int) -> Bool {
+  let pid_string = int.to_string(pid)
   case
     shellout.command(
       run: "ps",
-      with: ["-o", "stat=", "-p", int.to_string(pid)],
+      with: ["-A", "-o", "pid=,stat="],
       in: ".",
       opt: [],
     )
   {
     Ok(output) -> {
-      let state = string.trim(output)
-      state != "" && !string.starts_with(state, "Z")
+      output
+      |> string.split("\n")
+      |> list.any(fn(line) {
+        case
+          line
+          |> string.trim()
+          |> string.split(" ")
+          |> list.filter(fn(part) { part != "" })
+        {
+          [found_pid, state, ..] -> {
+            found_pid == pid_string && !string.starts_with(state, "Z")
+          }
+          _ -> False
+        }
+      })
     }
     Error(_) -> False
   }
