@@ -372,7 +372,6 @@ fn classify_also_copy(
 }
 
 fn delete_stale_target(target_dir: String) -> Result(Nil, error.RarasekError) {
-  // TODO: Probably can be smarter here rather than throwing the whole dir away?
   case simplifile.delete(target_dir) {
     Ok(_) | Error(simplifile.Enoent) -> Ok(Nil)
     Error(reason) ->
