@@ -30,6 +30,7 @@ in
     just
     dprint
     git
+    zizmor
   ];
 
   profiles = gleamProfiles // otpProfiles;

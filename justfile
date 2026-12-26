@@ -10,6 +10,13 @@ check: test
 test:
     gleam test
 
+lint: 
+    zizmor \
+        --persona pedantic \
+        --offline \
+        --strict-collection \
+        --no-progress .
+
 # Run checks against all Gleam and OTP combinations
 test-matrix:
     #!/bin/sh

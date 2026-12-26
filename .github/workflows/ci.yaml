@@ -1,0 +1,64 @@
+name: Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31.11.5
+      - uses: cachix/cachix-action@v18.0.0
+        with:
+          name: devenv
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-format-${{ hashFiles('devenv.lock', 'devenv.nix', 'devenv.yaml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 2G
+      - name: Install devenv
+        run: nix profile add nixpkgs#devenv
+      - run: devenv --no-tui --profile gleam-1.18 shell -- gleam format --check
+
+  test-erl:
+    name: Test (Erlang)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        otp-version: [28, 29]
+        gleam-version: ["1.18", "1.19"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31.11.5
+      - uses: cachix/cachix-action@v18.0.0
+        with:
+          name: devenv
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-gleam-${{ matrix.gleam-version }}-otp-${{ matrix.otp-version }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'devenv.yaml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 2G
+      - name: Install devenv
+        run: nix profile add nixpkgs#devenv
+      - name: Run tests with Gleam and OTP profiles
+        env:
+          GLEAM_PROFILE: gleam-${{ matrix.gleam-version }}
+          OTP_PROFILE: otp-${{ matrix.otp-version }}
+        run: devenv --no-tui --profile "$GLEAM_PROFILE" --profile "$OTP_PROFILE" shell -- gleam test --target=erl
