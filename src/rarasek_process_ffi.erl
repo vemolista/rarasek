@@ -6,7 +6,9 @@
 -define(KILL_WAIT_MS, 2000).
 
 is_stdout_terminal() ->
-    try proplists:get_value(terminal, io:getopts(standard_io), false)
+    try io:getopts(standard_io) of
+        {error, _} -> false;
+        Options -> proplists:get_value(terminal, Options, false)
     catch
         _:_ -> false
     end.
@@ -130,7 +132,7 @@ wait_for_exit_loop(Port, Output, Deadline) ->
     end.
 
 send_unix_signal(Pid, Signal) ->
-    Command = "kill -" ++ Signal ++ " -- -" ++ integer_to_list(Pid) ++
+    Command = "kill -" ++ Signal ++ " -" ++ integer_to_list(Pid) ++
         " 2>/dev/null",
     _ = os:cmd(Command),
     ok.

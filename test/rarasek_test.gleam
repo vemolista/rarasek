@@ -9,7 +9,6 @@ import gleam/time/duration
 import gleeunit
 import rarasek
 import rarasek/config
-import shellout
 import simplifile
 import temporary
 
@@ -221,13 +220,7 @@ pub fn resolve_timeout_prefers_cli_over_config_test() {
 pub fn e2e_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
 
-  let assert Error(#(2, output)) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Error(#(2, output)) = fixtures.run_rarasek(root_dir, [])
 
   assert string.contains(output, "Mutation results:")
   assert string.contains(output, "Missed mutants:")
@@ -238,12 +231,7 @@ pub fn e2e_usage_error_exits_with_1_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
 
   let assert Error(#(1, output)) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek", "--", "--timeout=0"],
-      in: root_dir,
-      opt: [],
-    )
+    fixtures.run_rarasek(root_dir, ["--timeout=0"])
 
   assert string.contains(
     output,
@@ -254,13 +242,7 @@ pub fn e2e_usage_error_exits_with_1_test() {
 pub fn e2e_help_has_no_ansi_when_not_a_terminal_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
 
-  let assert Ok(output) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek", "--", "--help"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Ok(output) = fixtures.run_rarasek(root_dir, ["--help"])
 
   assert string.contains(output, "USAGE:")
   assert !string.contains(output, "\u{1b}[")
@@ -286,13 +268,7 @@ pub fn e2e_list_test() {
       contents: string.replace(test_source, each: "== 2", with: "== 3"),
     )
 
-  let assert Ok(output) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek", "--", "--list"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Ok(output) = fixtures.run_rarasek(root_dir, ["--list"])
 
   assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
   assert string.contains(output, "src/e2e.gleam:4:5 replace + with *")
@@ -318,13 +294,7 @@ pub fn e2e_list_reports_all_parse_failures_test() {
       contents: "\u{feff}pub fn broken_two() -> Int {\n  1 + 1\n}\n",
     )
 
-  let assert Error(#(1, output)) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek", "--", "--list"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Error(#(1, output)) = fixtures.run_rarasek(root_dir, ["--list"])
 
   assert string.contains(
     output,
@@ -344,13 +314,7 @@ pub fn e2e_source_parse_failure_exits_with_1_test() {
       contents: "\u{feff}pub fn broken() -> Int {\n  1 + 1\n}\n",
     )
 
-  let assert Error(#(1, output)) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Error(#(1, output)) = fixtures.run_rarasek(root_dir, [])
 
   assert string.contains(
     output,
@@ -377,13 +341,7 @@ pub fn e2e_list_excludes_files_with_parse_errors_test() {
         <> "\n[tool.rarasek]\nexclude_globs = [\"src/broken.gleam\"]\n",
     )
 
-  let assert Ok(output) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek", "--", "--list"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Ok(output) = fixtures.run_rarasek(root_dir, ["--list"])
 
   assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
   assert !string.contains(output, "Could not parse")
@@ -416,13 +374,7 @@ pub fn e2e_list_excludes_configured_globs_test() {
         <> "\n[tool.rarasek]\nexclude_globs = [\"src/excluded.gleam\", \"src/generated/**\"]\n",
     )
 
-  let assert Ok(output) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek", "--", "--list"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Ok(output) = fixtures.run_rarasek(root_dir, ["--list"])
 
   assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
   assert !string.contains(output, "excluded.gleam")
@@ -441,13 +393,7 @@ pub fn e2e_list_respects_ignore_directive_test() {
         <> "}\n",
     )
 
-  let assert Ok(output) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek", "--", "--list"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Ok(output) = fixtures.run_rarasek(root_dir, ["--list"])
 
   assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
   assert !string.contains(output, "ignored.gleam")
@@ -464,13 +410,7 @@ pub fn e2e_invalid_config_exits_with_1_test() {
       contents: gleam_toml <> "\n[tool.rarasek]\ntimeout_seconds = 0\n",
     )
 
-  let assert Error(#(1, output)) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Error(#(1, output)) = fixtures.run_rarasek(root_dir, [])
 
   assert string.contains(output, "Invalid configuration")
   assert string.contains(
@@ -491,13 +431,7 @@ pub fn e2e_missing_also_copy_path_exits_with_1_test() {
         <> "\n[tool.rarasek]\nalso_copy = [\"missing.txt\"]\n",
     )
 
-  let assert Error(#(1, output)) =
-    shellout.command(
-      "gleam",
-      with: ["run", "-m", "rarasek"],
-      in: root_dir,
-      opt: [],
-    )
+  let assert Error(#(1, output)) = fixtures.run_rarasek(root_dir, [])
 
   assert string.contains(output, "Cannot copy")
   assert string.contains(output, "missing.txt")

@@ -345,6 +345,10 @@ pub fn copy_plan_includes_project_files_and_also_copy_entries_test() {
         from: "/repo/manifest.toml",
         to: "/repo/.rarasek/manifest.toml",
       ),
+      proj.CopyDirectoryIfExists(
+        from: "/repo/build/packages",
+        to: "/repo/.rarasek/build/packages",
+      ),
       proj.CopyDirectory(from: "/repo/fixtures", to: "/repo/.rarasek/fixtures"),
       proj.CopyFile(
         from: "/repo/config/settings.json",

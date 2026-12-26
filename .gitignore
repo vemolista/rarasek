@@ -1,4 +1,5 @@
 build/
+erl_crash.dump
 
 # Devenv
 .devenv*

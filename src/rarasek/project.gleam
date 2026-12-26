@@ -31,6 +31,7 @@ pub type AlsoCopyEntry {
 pub type CopyOperation {
   CopyFile(from: String, to: String)
   CopyDirectory(from: String, to: String)
+  CopyDirectoryIfExists(from: String, to: String)
 }
 
 /// Returns the directory rarasek copies the project to for mutation runs.
@@ -40,7 +41,8 @@ pub fn mutation_project_path(project: Project) -> String {
 
 /// Pure: plans which project paths are copied where for a mutation run.
 ///
-/// `also_copy` entries must already be classified as files or directories.
+/// Includes `build/packages` if present so mutation runs can reuse downloaded
+/// dependencies.
 pub fn copy_plan(
   root root: String,
   target target: String,
@@ -62,6 +64,10 @@ pub fn copy_plan(
     CopyFile(
       from: filepath.join(root, "manifest.toml"),
       to: filepath.join(target, "manifest.toml"),
+    ),
+    CopyDirectoryIfExists(
+      from: filepath.join(root, "build/packages"),
+      to: filepath.join(target, "build/packages"),
     ),
   ]
 
@@ -453,6 +459,11 @@ fn execute_copy_plan(
   list.try_each(plan, fn(operation) {
     let copy_result = case operation {
       CopyDirectory(from:, to:) -> simplifile.copy_directory(at: from, to: to)
+      CopyDirectoryIfExists(from:, to:) ->
+        case simplifile.is_directory(from) {
+          Ok(True) -> simplifile.copy_directory(at: from, to: to)
+          Ok(False) | Error(_) -> Ok(Nil)
+        }
       CopyFile(from:, to:) -> {
         use _ <- result.try(
           simplifile.create_directory_all(filepath.directory_name(to)),
@@ -474,7 +485,9 @@ fn execute_copy_plan(
 
 fn copy_operation_detail(operation: CopyOperation) -> String {
   case operation {
-    CopyFile(from:, to:) | CopyDirectory(from:, to:) ->
+    CopyFile(from:, to:)
+    | CopyDirectory(from:, to:)
+    | CopyDirectoryIfExists(from:, to:) ->
       "Cannot copy " <> from <> " to " <> to
   }
 }

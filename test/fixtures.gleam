@@ -2,6 +2,7 @@ import filepath
 import gleam/dict
 import gleam/list
 import gleam/string
+import shellout
 import simplifile
 import temporary
 import tom
@@ -23,12 +24,49 @@ pub fn with_project(
       let assert Ok(_) =
         simplifile.copy_directory(at: fixture_root, to: root_dir)
 
+      // Reuse the already-downloaded root dependencies instead of asking Hex
+      // for versions and packages again in every test copy.
+      let _ = simplifile.delete(filepath.join(root_dir, "build"))
+      let assert Ok(packages_dir) = simplifile.resolve("./build/packages")
+      let assert Ok(_) =
+        simplifile.copy_directory(
+          at: packages_dir,
+          to: filepath.join(root_dir, "build/packages"),
+        )
+
       rewrite_project_files(root_dir, fixture_root)
 
       run(root_dir)
     })
 
   result
+}
+
+/// Runs the root project's compiled rarasek CLI with `project_dir` as cwd.
+pub fn run_rarasek(
+  project_dir: String,
+  arguments: List(String),
+) -> Result(String, #(Int, String)) {
+  let assert Ok(build_root) = simplifile.resolve("./build/dev/erlang")
+  let assert Ok(packages) = simplifile.read_directory(build_root)
+  let code_paths =
+    list.flat_map(packages, fn(package) {
+      let ebin = filepath.join(filepath.join(build_root, package), "ebin")
+      ["-pa", ebin]
+    })
+
+  shellout.command(
+    "erl",
+    with: list.append(code_paths, [
+      "-eval",
+      "rarasek@@main:run(rarasek)",
+      "-noshell",
+      "-extra",
+      ..arguments
+    ]),
+    in: project_dir,
+    opt: [],
+  )
 }
 
 fn rewrite_project_files(root_dir: String, fixture_root: String) {
