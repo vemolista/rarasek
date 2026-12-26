@@ -31,13 +31,22 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-
           gc-max-store-size-linux: 2G
       - name: Install devenv
-        run: nix profile add nixpkgs#devenv
+        run: |
+          # Use built-in nix JSON tool to parse the version of nixpkg to use
+          nixpkgs=$(nix eval --impure --raw --expr '
+            let
+              lock = builtins.fromJSON (builtins.readFile ./devenv.lock);
+              nixpkgs = lock.nodes.nixpkgs.locked;
+            in "github:${nixpkgs.owner}/${nixpkgs.repo}/${nixpkgs.rev}"
+          ')
+          nix profile add "$nixpkgs#devenv"
       - run: devenv --no-tui --profile gleam-1.18 shell -- gleam format --check
 
   test-erl:
     name: Test (Erlang)
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         otp-version: [28, 29]
         gleam-version: ["1.18", "1.19"]
@@ -56,7 +65,15 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-
           gc-max-store-size-linux: 2G
       - name: Install devenv
-        run: nix profile add nixpkgs#devenv
+        run: |
+          # Use built-in nix JSON tool to parse the version of nixpkg to use
+          nixpkgs=$(nix eval --impure --raw --expr '
+            let
+              lock = builtins.fromJSON (builtins.readFile ./devenv.lock);
+              nixpkgs = lock.nodes.nixpkgs.locked;
+            in "github:${nixpkgs.owner}/${nixpkgs.repo}/${nixpkgs.rev}"
+          ')
+          nix profile add "$nixpkgs#devenv"
       - name: Run tests with Gleam and OTP profiles
         env:
           GLEAM_PROFILE: gleam-${{ matrix.gleam-version }}
