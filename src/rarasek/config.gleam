@@ -18,10 +18,6 @@ pub fn default_timeout() -> duration.Duration {
   duration.seconds(30)
 }
 
-pub fn default() -> Config {
-  Config(timeout: default_timeout(), exclude_globs: [], also_copy: [])
-}
-
 /// Reads rarasek configuration from a parsed `gleam.toml` document.
 ///
 /// Options live under `[tool.rarasek]`. Unknown options are ignored.

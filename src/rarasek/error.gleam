@@ -1,8 +1,8 @@
 import glance
 import gleam/int
 import gleam/list
-import gleam/result
 import gleam/string
+import rarasek/path.{relative_to_src}
 import simplifile
 import tom
 
@@ -130,13 +130,5 @@ fn parse_error_to_string(error: tom.ParseError) -> String {
       "unexpected " <> got <> ", expected " <> expected
     tom.KeyAlreadyInUse(key:) ->
       "key " <> string.join(key, ".") <> " is already in use"
-  }
-}
-
-fn relative_to_src(path: String) -> String {
-  let parts = string.split(path, on: "/src/")
-  case parts {
-    [_, ..] -> "src/" <> result.unwrap(list.last(parts), or: "")
-    _ -> path
   }
 }

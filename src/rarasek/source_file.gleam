@@ -4,6 +4,7 @@ import gleam/result
 import gleam/string
 import rarasek/error
 import rarasek/glob
+import rarasek/path.{relative_to_directory}
 import simplifile
 
 pub type SourceFile {
@@ -77,21 +78,4 @@ fn from_path(path: String) -> Result(SourceFile, simplifile.FileError) {
 
 fn normalize_newlines(content: String) -> String {
   string.replace(in: content, each: "\r\n", with: "\n")
-}
-
-fn relative_to_directory(path: String, directory: String) -> String {
-  let relative_segments =
-    drop_path_prefix(filepath.split(path), filepath.split(directory))
-
-  string.join(relative_segments, "/")
-}
-
-fn drop_path_prefix(path: List(String), prefix: List(String)) -> List(String) {
-  case path, prefix {
-    [segment, ..path_rest], [expected, ..prefix_rest] if segment == expected ->
-      drop_path_prefix(path_rest, prefix_rest)
-    [], [] -> []
-    _, [] -> path
-    _, _ -> path
-  }
 }

@@ -1,4 +1,5 @@
 import filepath
+import gleam/list
 import gleam/string
 import gleam/time/duration
 import rarasek/config
@@ -33,11 +34,12 @@ fn write_project(
 }
 
 pub fn rewrite_relative_dependencies_test() {
-  let root = "/workspace/project"
-  let copy_path = "/workspace/project/.rarasek"
+  use root <- temporary.create(temporary.directory())
+  let copy_path = filepath.join(root, ".rarasek")
 
-  let gleam_toml =
-    "
+  write_project(
+    root:,
+    gleam_toml: "
 name = \"e2e\"
 version = \"1.0.0\"
 
@@ -49,10 +51,8 @@ absolute_shared = { path = \"/opt/shared\" }
 [dev_dependencies]
 gleeunit = \">= 1.0.0 and < 2.0.0\"
 rarasek = { path = \"../../\" }
-"
-
-  let manifest_toml =
-    "
+",
+    manifest_toml: "
 packages = [
   { name = \"rarasek\", version = \"0.1.0\", build_tools = [\"gleam\"], requirements = [], source = \"local\", path = \"../../\" },
   { name = \"absolute_shared\", version = \"0.1.0\", build_tools = [\"gleam\"], requirements = [], source = \"local\", path = \"/opt/shared\" },
@@ -60,15 +60,17 @@ packages = [
 
 [requirements]
 rarasek = { path = \"../../\" }
-"
+",
+  )
+
+  let assert Ok(project) = proj.load(root)
 
   let assert Ok(#(rewritten_gleam_toml, rewritten_manifest_toml)) =
-    proj.rewrite_dependency_paths(
-      root:,
-      target: copy_path,
-      gleam_toml_source: gleam_toml,
-      manifest_toml_source: manifest_toml,
-    )
+    proj.rewrite_relative_dependencies(project:, target: copy_path)
+
+  let expected_absolute =
+    string.repeat("../", list.length(filepath.split(copy_path)) - 1)
+    <> "opt/shared"
 
   assert string.contains(
     rewritten_gleam_toml,
@@ -76,7 +78,7 @@ rarasek = { path = \"../../\" }
   )
   assert string.contains(
     rewritten_gleam_toml,
-    "absolute_shared = { path = \"../../../opt/shared\" }",
+    "absolute_shared = { path = \"" <> expected_absolute <> "\" }",
   )
   assert string.contains(
     rewritten_gleam_toml,
@@ -86,27 +88,30 @@ rarasek = { path = \"../../\" }
   assert string.contains(rewritten_manifest_toml, "path = \"../../..\"")
   assert string.contains(
     rewritten_manifest_toml,
-    "path = \"../../../opt/shared\"",
+    "path = \"" <> expected_absolute <> "\"",
   )
 }
 
 pub fn rewrite_relative_dependencies_handles_hyphenated_dev_dependencies_test() {
-  let gleam_toml =
-    "
+  use root <- temporary.create(temporary.directory())
+  let copy_path = filepath.join(root, ".rarasek")
+
+  write_project(
+    root:,
+    gleam_toml: "
 name = \"hyphenated\"
 version = \"1.0.0\"
 
 [dev-dependencies]
 rarasek = { path = \"../../\" }
-"
+",
+    manifest_toml: "packages = []\n",
+  )
+
+  let assert Ok(project) = proj.load(root)
 
   let assert Ok(#(rewritten_gleam_toml, _)) =
-    proj.rewrite_dependency_paths(
-      root: "/workspace/project",
-      target: "/workspace/project/.rarasek",
-      gleam_toml_source: gleam_toml,
-      manifest_toml_source: "packages = []\n",
-    )
+    proj.rewrite_relative_dependencies(project:, target: copy_path)
 
   assert string.contains(
     rewritten_gleam_toml,

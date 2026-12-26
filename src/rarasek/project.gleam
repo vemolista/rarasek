@@ -5,6 +5,7 @@ import gleam/result
 import gleam/string
 import rarasek/config
 import rarasek/error
+import rarasek/path.{get_path}
 import simplifile
 import tom
 
@@ -35,7 +36,7 @@ pub type CopyOperation {
 }
 
 /// Returns the directory rarasek copies the project to for mutation runs.
-pub fn mutation_project_path(project: Project) -> String {
+fn mutation_project_path(project: Project) -> String {
   filepath.join(project.root, ".rarasek")
 }
 
@@ -88,33 +89,6 @@ pub fn copy_plan(
     })
 
   list.append(base_ops, additional_ops)
-}
-
-/// Pure: rewrites local path dependencies in the given TOML source strings.
-///
-/// `root` is the project root and `target` is the directory the project will
-/// be copied to. Both should be absolute paths.
-pub fn rewrite_dependency_paths(
-  root root: String,
-  target target: String,
-  gleam_toml_source gleam_toml_source: String,
-  manifest_toml_source manifest_toml_source: String,
-) -> Result(#(String, String), error.RarasekError) {
-  use gleam_toml <- result.try(parse_toml(
-    path: filepath.join(root, "gleam.toml"),
-    content: gleam_toml_source,
-  ))
-  use manifest_toml <- result.try(parse_toml(
-    path: filepath.join(root, "manifest.toml"),
-    content: manifest_toml_source,
-  ))
-
-  rewrite_parsed_dependencies(
-    root: root,
-    target: target,
-    gleam_toml: gleam_toml,
-    manifest_toml: manifest_toml,
-  )
 }
 
 /// Pure: rewrites every local path dependency in `gleam.toml` and
@@ -236,37 +210,6 @@ fn dependency_path(dependency: tom.Toml) -> Result(String, Nil) {
   case dict.get(fields, "path") {
     Ok(tom.String(path)) -> Ok(path)
     _ -> Error(Nil)
-  }
-}
-
-/// Returns a path to `target` relative to `start`.
-///
-/// Both paths are expanded lexically; neither needs to exist.
-fn get_path(from start: String, to target: String) -> Result(String, Nil) {
-  use start <- result.try(filepath.expand(start))
-  use target <- result.try(filepath.expand(target))
-
-  let #(up, down) =
-    split_at_common_root(filepath.split(start), filepath.split(target))
-
-  case up, down {
-    [], [] -> Ok(".")
-    _, _ ->
-      up
-      |> list.map(fn(_) { ".." })
-      |> list.append(down)
-      |> string.join("/")
-      |> Ok
-  }
-}
-
-fn split_at_common_root(
-  start: List(String),
-  target: List(String),
-) -> #(List(String), List(String)) {
-  case start, target {
-    [a, ..start], [b, ..target] if a == b -> split_at_common_root(start, target)
-    _, _ -> #(start, target)
   }
 }
 

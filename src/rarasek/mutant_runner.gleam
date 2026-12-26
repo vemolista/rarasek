@@ -15,9 +15,6 @@ pub type MutationOutcome {
   Unviable(mutant: Mutant)
 }
 
-/// The default time limit for each mutant's test run, in milliseconds.
-pub const default_mutation_timeout_ms = 30_000
-
 pub fn mutate_one(
   project_root: String,
   mutant: Mutant,
@@ -27,12 +24,7 @@ pub fn mutate_one(
   let original = mutant.source_file.content
 
   use mutated <- result.try(
-    mutant.replace_at(
-      original,
-      at: mutant.span.start,
-      length: mutant.span.end - mutant.span.start,
-      with: mutant.replacement(mutant.mutation),
-    )
+    mutant.apply(mutant, to: original)
     |> result.map_error(fn(_) {
       let #(line, column) = mutant.line_column(original, mutant.span.start)
       error.CannotApplyMutation(

@@ -225,9 +225,6 @@ fn discover_mutants(
   }
 }
 
-/// Resolves the timeout for each mutant's test run.
-///
-/// The CLI value takes precedence over the project configuration.
 pub fn resolve_timeout(
   cli_timeout_seconds: Option(Int),
   project_config: config.Config,
@@ -238,7 +235,7 @@ pub fn resolve_timeout(
   }
 }
 
-pub fn mutate(
+fn mutate(
   printer: printer.Printer,
   project_root: String,
   mutants: List(Mutant),

@@ -5,6 +5,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import rarasek/path.{relative_to_src}
 import rarasek/source_file.{type SourceFile}
 
 pub type Mutant {
@@ -529,14 +530,6 @@ pub fn describe(mutant: Mutant) -> String {
   <> int.to_string(column)
   <> " "
   <> mutation_to_string(mutant.mutation)
-}
-
-fn relative_to_src(path: String) -> String {
-  let parts = string.split(path, on: "/src/")
-  case parts {
-    [_, ..] -> "src/" <> result.unwrap(list.last(parts), or: "")
-    _ -> path
-  }
 }
 
 pub fn mutation_to_string(mutation: Mutation) -> String {
