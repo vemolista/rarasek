@@ -93,7 +93,7 @@ exclude_globs = ["src/generated/**"]
 also_copy = ["fixtures", "priv/data.json"]
 ```
 
-- `timeout_seconds`: Maximum time in seconds for each mutant's test run (default: 30). The `--timeout` CLI flag takes precedence.
+- `timeout_seconds`: Maximum time in seconds for each baseline test, check, and mutant test run (default: 30). The `--timeout` CLI flag takes precedence.
 - `exclude_globs`: List of glob patterns for files that should not be mutated (default: none). Patterns are matched against paths relative to the project root (for example `src/generated/**`) and relative to `src/` (for example `generated/**`). `*`, `**`, `?`, and character classes like `[a-z]` are supported. Excluded files are still compiled and tested, but no mutants are generated for them.
 - `also_copy`: List of files or directories, relative to the project root, to copy into `.rarasek` alongside `src/` and `test/` (default: none). Paths are copied after `src/` and `test/`. This is useful when your tests read fixture files using relative paths.
 
@@ -120,7 +120,7 @@ The only mutations currently implemented are arithmetic and binary operator repl
 
 **Timeout**
 
-Each mutant's test run is limited to 30 seconds by default. Mutants whose tests do not finish in time are killed and reported as timed out. See [Configuration](#configuration) for changing the limit.
+The baseline test run, each mutant's type check, and each mutant's test run are limited to 30 seconds by default. Runs that do not finish in time are killed; mutants whose checks or tests time out are reported as timed out, while a baseline timeout aborts the run with an error. See [Configuration](#configuration) for changing the limit.
 
 ## What's rarášek?
 

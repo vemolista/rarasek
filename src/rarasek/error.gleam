@@ -23,6 +23,7 @@ pub type RarasekError {
     reason: simplifile.FileError,
   )
   CannotRunBaselineTests(error_code: Int, output: String)
+  BaselineTestsTimedOut(output: String)
   CannotCollectGleamSourceFiles(reason: simplifile.FileError)
   CannotReadGleamSourceFiles(reason: simplifile.FileError)
   CannotParseGleamSourceFiles(errors: List(SourceParseError))
@@ -68,6 +69,7 @@ pub fn describe(error: RarasekError) -> String {
       <> int.to_string(error_code)
       <> ":\n"
       <> output
+    BaselineTestsTimedOut(output:) -> "Baseline tests timed out:\n" <> output
     CannotCollectGleamSourceFiles(reason:) ->
       "Could not collect the Gleam source files: "
       <> simplifile.describe_error(reason)

@@ -228,6 +228,33 @@ pub fn e2e_test() {
   assert string.contains(output, "missed src/e2e.gleam:4:5 replace + with -")
 }
 
+pub fn e2e_baseline_timeout_exits_with_1_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "test/e2e_test.gleam"),
+      contents: "import gleeunit\n"
+        <> "\n"
+        <> "pub fn main() -> Nil {\n"
+        <> "  gleeunit.main()\n"
+        <> "}\n"
+        <> "\n"
+        <> "fn forever() -> Nil {\n"
+        <> "  forever()\n"
+        <> "}\n"
+        <> "\n"
+        <> "pub fn hangs_test() {\n"
+        <> "  forever()\n"
+        <> "}\n",
+    )
+
+  let assert Error(#(1, output)) =
+    fixtures.run_rarasek(root_dir, ["--timeout=1"])
+
+  assert string.contains(output, "Baseline tests timed out:")
+}
+
 pub fn e2e_usage_error_exits_with_1_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
 

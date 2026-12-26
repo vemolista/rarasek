@@ -42,7 +42,7 @@ fn with_pretty_help(cli: glint.Glint(a)) -> glint.Glint(a) {
 fn timeout_flag() -> glint.Flag(Int) {
   glint.int_flag("timeout")
   |> glint.flag_help(
-    "Maximum time in seconds for each mutant's test run (default: 30)",
+    "Maximum time in seconds for each baseline test, check, and mutant test run (default: 30)",
   )
   |> glint.flag_constraint(fn(seconds) {
     case seconds > 0 {
@@ -105,13 +105,7 @@ fn command_rarasek() -> glint.Command(Nil) {
         use copy_path <- result.try(project.setup_for_mutation(loaded))
 
         // Confirm that the test suite will pass before any mutations
-        use _ <- result.try(
-          shellout.command(run: "gleam", with: ["test"], in: copy_path, opt: [])
-          |> result.map_error(fn(failure) {
-            let #(error_code, output) = failure
-            error.CannotRunBaselineTests(error_code:, output:)
-          }),
-        )
+        use _ <- result.try(run_baseline_tests(copy_path, timeout_ms))
 
         use source_files <- result.try(collect_source_files(
           filepath.join(copy_path, "src"),
@@ -157,6 +151,25 @@ fn command_rarasek() -> glint.Command(Nil) {
       printer.error(printer, error.describe(error))
       shellout.exit(1)
     }
+  }
+}
+
+fn run_baseline_tests(
+  project_root: String,
+  timeout_ms: Int,
+) -> Result(Nil, error.RarasekError) {
+  case
+    process.run_with_timeout(
+      executable: "gleam",
+      arguments: ["test"],
+      directory: project_root,
+      timeout_ms: timeout_ms,
+    )
+  {
+    process.Completed(_) -> Ok(Nil)
+    process.Failed(code: error_code, output:) ->
+      Error(error.CannotRunBaselineTests(error_code:, output:))
+    process.TimedOut(output) -> Error(error.BaselineTestsTimedOut(output:))
   }
 }
 
@@ -831,7 +844,7 @@ pub type MutationOutcome {
   Caught(mutant: Mutant)
   // No test failed with this mutant applied.
   Missed(mutant: Mutant)
-  // Mutation caused the test suite to run for a long time.
+  // Mutation caused the type check or test suite to run for a long time.
   Timeout(mutant: Mutant)
   // The attempted mutation does not compile.
   Unviable(mutant: Mutant)
@@ -898,9 +911,15 @@ fn run_mutant(
   mutant: Mutant,
   timeout_ms: Int,
 ) -> MutationOutcome {
-  case shellout.command("gleam", with: ["check"], in: project_root, opt: []) {
-    Error(_) -> Unviable(mutant)
-    Ok(_) -> {
+  case
+    process.run_with_timeout(
+      executable: "gleam",
+      arguments: ["check"],
+      directory: project_root,
+      timeout_ms: timeout_ms,
+    )
+  {
+    process.Completed(_) -> {
       case
         process.run_with_timeout(
           executable: "gleam",
@@ -914,6 +933,8 @@ fn run_mutant(
         process.TimedOut(_) -> Timeout(mutant)
       }
     }
+    process.Failed(_, _) -> Unviable(mutant)
+    process.TimedOut(_) -> Timeout(mutant)
   }
 }
 
