@@ -10,6 +10,26 @@ check: test
 test:
     gleam test
 
+# Run checks against all Gleam and OTP combinations
+test-matrix:
+    #!/bin/sh
+    set -eu
+
+    status=0
+    for gleam in 1.18 1.19; do
+        for otp in 28 29; do
+            printf '\n=== Gleam %s / OTP %s ===\n' "$gleam" "$otp"
+            if ! devenv --no-tui \
+                --profile "gleam-$gleam" \
+                --profile "otp-$otp" \
+                shell -- sh -c 'gleam clean && just check'; then
+                status=1
+            fi
+        done
+    done
+
+    exit "$status"
+
 # Check the development environment is ready
 doctor:
     @expected="$(git rev-parse --show-toplevel)"; \

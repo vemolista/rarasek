@@ -1,0 +1,28 @@
+# Replace with your Buildkite hosted Linux queue key.
+agents:
+  queue: "linux-small"
+
+env:
+  CI: "true"
+
+steps:
+  - group: "Test"
+    steps:
+      - label: "Gleam {{matrix.gleam}} / OTP {{matrix.otp}}"
+        matrix:
+          setup:
+            gleam:
+              - "1.18"
+              - "1.19"
+            otp:
+              - "28"
+              - "29"
+        plugins:
+          - docker#v5.15.0:
+              image: "ghcr.io/cachix/devenv/devenv:v2.4.0@sha256:d45385cfc144d2277949462ef0219ae334b55df5805762b59e66a9a44cefdd2e"
+              user: "root"
+        command: |
+          devenv --no-tui \
+            --profile "gleam-{{matrix.gleam}}" \
+            --profile "otp-{{matrix.otp}}" \
+            shell -- just check
