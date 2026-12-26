@@ -9,17 +9,15 @@ import gleam/time/duration
 import glint
 import rarasek/config
 import rarasek/error
-import rarasek/glob
 import rarasek/mutant.{
-  type Mutant, type MutationOutcome, type SourceFile, Caught, Missed, SourceFile,
-  Timeout, Unviable,
+  type Mutant, type MutationOutcome, Caught, Missed, Timeout, Unviable,
 }
 import rarasek/printer
 import rarasek/process
 import rarasek/project
+import rarasek/source_file.{type SourceFile}
 import rarasek/version
 import shellout
-import simplifile
 import snag
 
 pub fn main() -> Nil {
@@ -112,7 +110,7 @@ fn run_mutation_testing(
 
     case list_only {
       True -> {
-        use source_files <- result.try(collect_source_files(
+        use source_files <- result.try(source_file.collect(
           filepath.join(loaded.root, "src"),
           loaded.config.exclude_globs,
         ))
@@ -132,7 +130,7 @@ fn run_mutation_testing(
         // Confirm that the test suite will pass before any mutations
         use _ <- result.try(run_baseline_tests(copy_path, timeout_ms))
 
-        use source_files <- result.try(collect_source_files(
+        use source_files <- result.try(source_file.collect(
           filepath.join(copy_path, "src"),
           loaded.config.exclude_globs,
         ))
@@ -198,65 +196,6 @@ fn run_baseline_tests(
   }
 }
 
-fn collect_source_files(
-  directory: String,
-  exclude_globs: List(String),
-) -> Result(List(SourceFile), error.RarasekError) {
-  use file_paths <- result.try(
-    gather_gleam_files(directory)
-    |> result.map_error(fn(reason) {
-      error.CannotCollectGleamSourceFiles(reason:)
-    }),
-  )
-
-  let file_paths = filter_excluded_files(file_paths, directory:, exclude_globs:)
-
-  list.try_map(over: file_paths, with: source_file_from_path)
-  |> result.map_error(fn(reason) { error.CannotReadGleamSourceFiles(reason:) })
-}
-
-/// Removes files whose path matches any of the given glob patterns.
-///
-/// Patterns are matched both against the path relative to the project root
-/// (for example `src/generated/foo.gleam`) and against the path relative to
-/// the source directory (for example `generated/foo.gleam`).
-pub fn filter_excluded_files(
-  files: List(String),
-  directory directory: String,
-  exclude_globs exclude_globs: List(String),
-) -> List(String) {
-  case list.is_empty(exclude_globs) {
-    True -> files
-    False ->
-      list.filter(files, fn(path) {
-        let relative_path = relative_to_directory(path, directory)
-        let root_relative_path = "src/" <> relative_path
-
-        !list.any(exclude_globs, fn(pattern) {
-          glob.matches(pattern, root_relative_path)
-          || glob.matches(pattern, relative_path)
-        })
-      })
-  }
-}
-
-fn relative_to_directory(path: String, directory: String) -> String {
-  let relative_segments =
-    drop_path_prefix(filepath.split(path), filepath.split(directory))
-
-  string.join(relative_segments, "/")
-}
-
-fn drop_path_prefix(path: List(String), prefix: List(String)) -> List(String) {
-  case path, prefix {
-    [segment, ..path_rest], [expected, ..prefix_rest] if segment == expected ->
-      drop_path_prefix(path_rest, prefix_rest)
-    [], [] -> []
-    _, [] -> path
-    _, _ -> path
-  }
-}
-
 fn discover_mutants(
   source_files: List(SourceFile),
 ) -> Result(List(Mutant), error.RarasekError) {
@@ -287,17 +226,6 @@ fn discover_mutants(
   }
 }
 
-fn source_file_from_path(
-  path: String,
-) -> Result(SourceFile, simplifile.FileError) {
-  use content <- result.try(simplifile.read(path))
-  Ok(SourceFile(path:, content: normalize_newlines(content)))
-}
-
-fn normalize_newlines(content: String) -> String {
-  string.replace(in: content, each: "\r\n", with: "\n")
-}
-
 /// Resolves the timeout for each mutant's test run.
 ///
 /// The CLI value takes precedence over the project configuration.
@@ -309,24 +237,6 @@ pub fn resolve_timeout(
     Some(seconds) -> duration.seconds(seconds)
     None -> project_config.timeout
   }
-}
-
-/// Given a root directory, returns a list of all gleam files in
-/// children directories
-pub fn gather_gleam_files(
-  root_directory: String,
-) -> Result(List(String), simplifile.FileError) {
-  use files <- result.try(simplifile.get_files(in: root_directory))
-
-  let gleam_files =
-    list.filter(files, keeping: fn(file) {
-      case filepath.extension(file) {
-        Ok(extension) -> extension == "gleam"
-        Error(_) -> False
-      }
-    })
-
-  Ok(gleam_files)
 }
 
 pub fn mutate(

@@ -7,14 +7,11 @@ import gleam/result
 import gleam/string
 import rarasek/error
 import rarasek/process
+import rarasek/source_file.{type SourceFile}
 import simplifile
 
 pub type Mutant {
   Mutant(source_file: SourceFile, span: glance.Span, mutation: Mutation)
-}
-
-pub type SourceFile {
-  SourceFile(path: String, content: String)
 }
 
 pub type Mutation {

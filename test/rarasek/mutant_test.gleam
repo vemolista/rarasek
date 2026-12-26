@@ -5,8 +5,9 @@ import gleam/int
 import gleam/list
 import rarasek/error as rarasek_error
 import rarasek/mutant.{
-  Add, IntKind, Mutant, ReplaceBinaryOperator, SourceFile, Subtract, Timeout,
+  Add, IntKind, Mutant, ReplaceBinaryOperator, Subtract, Timeout,
 }
+import rarasek/source_file.{SourceFile}
 import simplifile
 import temporary
 

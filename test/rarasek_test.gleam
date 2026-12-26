@@ -1,7 +1,6 @@
 import filepath
 import fixtures
 import glance
-import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
@@ -9,87 +8,14 @@ import gleeunit
 import rarasek
 import rarasek/config
 import rarasek/mutant.{
-  Add, Caught, IntKind, Missed, Mutant, ReplaceBinaryOperator, SourceFile,
-  Subtract, Timeout, Unviable,
+  Add, Caught, IntKind, Missed, Mutant, ReplaceBinaryOperator, Subtract, Timeout,
+  Unviable,
 }
+import rarasek/source_file.{SourceFile}
 import simplifile
-import temporary
 
 pub fn main() -> Nil {
   gleeunit.main()
-}
-
-pub fn gather_gleam_files_test() {
-  use dir <- temporary.create(temporary.directory())
-  use _ <- temporary.create(
-    temporary.file()
-    |> temporary.in_directory(dir)
-    |> temporary.with_prefix("file1")
-    |> temporary.with_suffix(".gleam"),
-  )
-
-  use _ <- temporary.create(
-    temporary.file()
-    |> temporary.in_directory(dir)
-    |> temporary.with_prefix("file2")
-    |> temporary.with_suffix(".notgleam"),
-  )
-
-  use nested_dir <- temporary.create(
-    temporary.directory() |> temporary.in_directory(dir),
-  )
-
-  use _ <- temporary.create(
-    temporary.file()
-    |> temporary.in_directory(nested_dir)
-    |> temporary.with_prefix("file3")
-    |> temporary.with_suffix(".gleam"),
-  )
-
-  let assert Ok(result) = rarasek.gather_gleam_files(dir)
-  assert result
-    |> list.map(filepath.base_name)
-    |> list.filter(fn(file) {
-      string.starts_with(file, "file1") || string.starts_with(file, "file3")
-    })
-    |> list.length
-    == 2
-}
-
-pub fn filter_excluded_files_test() {
-  let files = [
-    "./src/main.gleam",
-    "./src/generated/a.gleam",
-    "./src/generated/deep/b.gleam",
-    "./src/keep.gleam",
-    "./src/keep_ffi.gleam",
-  ]
-
-  assert rarasek.filter_excluded_files(
-      files,
-      directory: "./src",
-      exclude_globs: ["src/generated/**", "**/*_ffi.gleam"],
-    )
-    == ["./src/main.gleam", "./src/keep.gleam"]
-
-  assert rarasek.filter_excluded_files(
-      files,
-      directory: "./src",
-      exclude_globs: ["generated/*.gleam"],
-    )
-    == [
-      "./src/main.gleam",
-      "./src/generated/deep/b.gleam",
-      "./src/keep.gleam",
-      "./src/keep_ffi.gleam",
-    ]
-
-  assert rarasek.filter_excluded_files(
-      files,
-      directory: "./src",
-      exclude_globs: [],
-    )
-    == files
 }
 
 pub fn resolve_timeout_prefers_cli_over_config_test() {
