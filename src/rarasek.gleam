@@ -15,6 +15,7 @@ import rarasek/glob
 import rarasek/printer
 import rarasek/process
 import rarasek/project
+import rarasek/version
 import shellout
 import simplifile
 import snag
@@ -62,22 +63,44 @@ fn list_flag() -> glint.Flag(Bool) {
   |> glint.flag_help("Run only the discovery phase")
 }
 
+fn version_flag() -> glint.Flag(Bool) {
+  glint.bool_flag("version")
+  |> glint.flag_default(False)
+  |> glint.flag_help("Print the version")
+}
+
 fn command_rarasek() -> glint.Command(Nil) {
   use <- glint.command_help("Runs mutation testing")
 
   use timeout <- glint.flag(timeout_flag())
   use list <- glint.flag(list_flag())
+  use show_version <- glint.flag(version_flag())
 
   use _, _, flags <- glint.command()
 
-  let cli_timeout_seconds = case timeout(flags) {
-    Ok(seconds) -> Some(seconds)
-    Error(_) -> None
-  }
   let assert Ok(list_only) = list(flags)
+  let assert Ok(show_version) = show_version(flags)
 
   let printer = printer.new()
 
+  case show_version {
+    True -> printer.println(printer, "rarasek " <> version.version)
+    False -> {
+      let cli_timeout_seconds = case timeout(flags) {
+        Ok(seconds) -> Some(seconds)
+        Error(_) -> None
+      }
+
+      run_mutation_testing(printer, cli_timeout_seconds, list_only)
+    }
+  }
+}
+
+fn run_mutation_testing(
+  printer: printer.Printer,
+  cli_timeout_seconds: Option(Int),
+  list_only: Bool,
+) -> Nil {
   let res = {
     use root <- result.try(project.find_root())
     use loaded <- result.try(project.load(root))
