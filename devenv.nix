@@ -1,7 +1,7 @@
 { pkgs, lib, multiverse, ... }:
 
 let
-  # Keep profile names in sync with the Buildkite matrix and `just test-matrix`.
+  # Keep profile names in sync with the GitHub Actions matrix and `just test-matrix`.
   gleamPackages = {
     "1.18" = multiverse.gleam."1.18.1";
     "1.19" = multiverse.gleam."1.19.2";
@@ -30,7 +30,6 @@ in
     just
     dprint
     git
-    buildkite-cli
   ];
 
   profiles = gleamProfiles // otpProfiles;
