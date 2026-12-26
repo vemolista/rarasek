@@ -68,17 +68,27 @@ fn version_flag() -> glint.Flag(Bool) {
   |> glint.flag_help("Print the version")
 }
 
+fn file_flag() -> glint.Flag(List(String)) {
+  glint.strings_flag("file")
+  |> glint.flag_default([])
+  |> glint.flag_help(
+    "Only run mutant discovery for files matching these comma-separated glob patterns",
+  )
+}
+
 fn command_rarasek() -> glint.Command(Nil) {
   use <- glint.command_help("Runs mutation testing")
 
   use timeout <- glint.flag(timeout_flag())
   use list <- glint.flag(list_flag())
   use show_version <- glint.flag(version_flag())
+  use files <- glint.flag(file_flag())
 
   use _, _, flags <- glint.command()
 
   let assert Ok(list_only) = list(flags)
   let assert Ok(show_version) = show_version(flags)
+  let assert Ok(selected_files) = files(flags)
 
   let printer = printer.new()
 
@@ -90,7 +100,12 @@ fn command_rarasek() -> glint.Command(Nil) {
         Error(_) -> None
       }
 
-      run_mutation_testing(printer, cli_timeout_seconds, list_only)
+      run_mutation_testing(
+        printer,
+        cli_timeout_seconds,
+        list_only,
+        selected_files,
+      )
     }
   }
 }
@@ -99,6 +114,7 @@ fn run_mutation_testing(
   printer: printer.Printer,
   cli_timeout_seconds: Option(Int),
   list_only: Bool,
+  selected_files: List(String),
 ) -> Nil {
   let res = {
     use root <- result.try(project.find_root())
@@ -109,9 +125,10 @@ fn run_mutation_testing(
 
     case list_only {
       True -> {
-        use source_files <- result.try(source_file.collect(
-          filepath.join(loaded.root, "src"),
-          loaded.config.exclude_globs,
+        use source_files <- result.try(collect_source_files(
+          source_directory: filepath.join(loaded.root, "src"),
+          exclude_globs: loaded.config.exclude_globs,
+          selected_files:,
         ))
 
         use mutants <- result.try(discover_mutants(source_files))
@@ -129,9 +146,10 @@ fn run_mutation_testing(
         // Confirm that the test suite will pass before any mutations
         use _ <- result.try(run_baseline_tests(copy_path, timeout_ms))
 
-        use source_files <- result.try(source_file.collect(
-          filepath.join(copy_path, "src"),
-          loaded.config.exclude_globs,
+        use source_files <- result.try(collect_source_files(
+          source_directory: filepath.join(copy_path, "src"),
+          exclude_globs: loaded.config.exclude_globs,
+          selected_files:,
         ))
 
         printer.println_error(
@@ -174,6 +192,23 @@ fn run_mutation_testing(
       shellout.exit(1)
     }
   }
+}
+
+fn collect_source_files(
+  source_directory source_directory: String,
+  exclude_globs exclude_globs: List(String),
+  selected_files selected_files: List(String),
+) -> Result(List(SourceFile), error.RarasekError) {
+  use files <- result.try(source_file.collect(source_directory, exclude_globs))
+
+  source_file.select_files(
+    files,
+    directory: source_directory,
+    selected_patterns: selected_files,
+  )
+  |> result.map_error(fn(patterns) {
+    error.CannotFindSelectedSourceFiles(patterns:)
+  })
 }
 
 fn run_baseline_tests(

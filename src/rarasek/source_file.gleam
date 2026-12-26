@@ -46,6 +46,61 @@ pub fn gather_gleam_files(
   Ok(gleam_files)
 }
 
+/// Filters source files to those matching any of the given glob patterns.
+///
+/// Patterns are matched both against the path relative to the project root
+/// (for example `src/generated/foo.gleam`) and against the path relative to
+/// the source directory (for example `generated/foo.gleam`).
+///
+/// Returns the patterns that did not match any source file.
+pub fn select_files(
+  files: List(SourceFile),
+  directory directory: String,
+  selected_patterns selected_patterns: List(String),
+) -> Result(List(SourceFile), List(String)) {
+  case selected_patterns {
+    [] -> Ok(files)
+    _ -> {
+      let files_with_paths =
+        list.map(files, fn(file) {
+          let relative_path = relative_to_directory(file.path, directory)
+          #(file, relative_path)
+        })
+
+      let matches = fn(relative_path, pattern) {
+        glob.matches(pattern, "src/" <> relative_path)
+        || glob.matches(pattern, relative_path)
+      }
+
+      let unmatched_patterns =
+        list.filter(selected_patterns, fn(pattern) {
+          !list.any(files_with_paths, fn(file_with_path) {
+            let #(_, relative_path) = file_with_path
+            matches(relative_path, pattern)
+          })
+        })
+
+      case unmatched_patterns {
+        [] ->
+          Ok(
+            list.filter_map(files_with_paths, fn(file_with_path) {
+              let #(file, relative_path) = file_with_path
+              case
+                list.any(selected_patterns, fn(pattern) {
+                  matches(relative_path, pattern)
+                })
+              {
+                True -> Ok(file)
+                False -> Error(Nil)
+              }
+            }),
+          )
+        _ -> Error(unmatched_patterns)
+      }
+    }
+  }
+}
+
 /// Removes files whose path matches any of the given glob patterns.
 ///
 /// Patterns are matched both against the path relative to the project root

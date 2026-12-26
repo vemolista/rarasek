@@ -113,6 +113,74 @@ pub fn e2e_list_test() {
     simplifile.is_directory(filepath.join(root_dir, ".rarasek"))
 }
 
+pub fn e2e_list_file_flag_filters_with_comma_separated_globs_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/other.gleam"),
+      contents: "pub fn other(a: Int, b: Int) -> Int {\n  a - b\n}\n",
+    )
+
+  let assert Ok(_) =
+    simplifile.create_directory_all(filepath.join(root_dir, "src/generated"))
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/generated/nested.gleam"),
+      contents: "pub fn nested(a: Int, b: Int) -> Int {\n  a * b\n}\n",
+    )
+
+  let assert Ok(output) =
+    fixtures.run_rarasek(root_dir, ["--list", "--file=src/e2e.gleam"])
+
+  assert string.contains(output, "src/e2e.gleam:4:5 replace + with -")
+  assert !string.contains(output, "other.gleam")
+  assert !string.contains(output, "nested.gleam")
+
+  let assert Ok(output) =
+    fixtures.run_rarasek(root_dir, [
+      "--list",
+      "--file=src/other.gleam,src/generated/*.gleam",
+    ])
+
+  assert !string.contains(output, "e2e.gleam")
+  assert string.contains(output, "src/other.gleam:2:5 replace - with +")
+  assert string.contains(
+    output,
+    "src/generated/nested.gleam:2:5 replace * with +",
+  )
+}
+
+pub fn e2e_file_flag_limits_mutation_run_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Ok(_) =
+    simplifile.write(
+      to: filepath.join(root_dir, "src/other.gleam"),
+      contents: "pub fn other(a: Int, b: Int) -> Int {\n  a - b\n}\n",
+    )
+
+  let assert Error(#(2, output)) =
+    fixtures.run_rarasek(root_dir, ["--file=src/e2e.gleam"])
+
+  assert string.contains(output, "missed src/e2e.gleam:4:5 replace + with -")
+  assert !string.contains(output, "other.gleam")
+}
+
+pub fn e2e_list_unmatched_file_flag_glob_exits_with_1_test() {
+  use root_dir <- fixtures.with_project("./fixtures/e2e")
+
+  let assert Error(#(1, output)) =
+    fixtures.run_rarasek(root_dir, [
+      "--list",
+      "--file=src/missing/*.gleam",
+    ])
+
+  assert string.contains(output, "Could not find source files matching:")
+  assert string.contains(output, "src/missing/*.gleam")
+}
+
 pub fn e2e_list_reports_all_parse_failures_test() {
   use root_dir <- fixtures.with_project("./fixtures/e2e")
 

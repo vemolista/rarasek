@@ -74,6 +74,16 @@ src/my_project/my_project.gleam:87:22 replace + with *
 src/my_project/my_project.gleam:87:22 replace + with /
 ```
 
+## Only mutate specific files
+
+Use `--file` with comma-separated glob patterns to limit mutant discovery:
+
+```sh
+gleam run -m rarasek -- --file=src/foo.gleam,src/generated/**/*.gleam
+```
+
+Patterns are matched against paths relative to the project root (for example `src/foo.gleam`) and relative to `src/` (for example `foo.gleam`). `*`, `**`, `?`, and character classes like `[a-z]` are supported. File selection also applies to `--list`.
+
 ## Exit codes
 
 - `0`: no mutants were missed or timed out.

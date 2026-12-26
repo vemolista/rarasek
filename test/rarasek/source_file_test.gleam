@@ -41,6 +41,54 @@ pub fn gather_gleam_files_test() {
     == 2
 }
 
+pub fn select_files_test() {
+  let main =
+    source_file.SourceFile(path: "/project/src/main.gleam", content: "")
+  let generated_a =
+    source_file.SourceFile(path: "/project/src/generated/a.gleam", content: "")
+  let generated_b =
+    source_file.SourceFile(
+      path: "/project/src/generated/deep/b.gleam",
+      content: "",
+    )
+  let files = [main, generated_a, generated_b]
+
+  assert source_file.select_files(
+      files,
+      directory: "/project/src",
+      selected_patterns: [],
+    )
+    == Ok(files)
+
+  assert source_file.select_files(
+      files,
+      directory: "/project/src",
+      selected_patterns: ["src/main.gleam"],
+    )
+    == Ok([main])
+
+  assert source_file.select_files(
+      files,
+      directory: "/project/src",
+      selected_patterns: ["src/generated/**/*.gleam"],
+    )
+    == Ok([generated_a, generated_b])
+
+  assert source_file.select_files(
+      files,
+      directory: "/project/src",
+      selected_patterns: ["*.gleam"],
+    )
+    == Ok([main])
+
+  assert source_file.select_files(
+      files,
+      directory: "/project/src",
+      selected_patterns: ["src/main.gleam", "src/missing.gleam"],
+    )
+    == Error(["src/missing.gleam"])
+}
+
 pub fn filter_excluded_files_test() {
   let files = [
     "./src/main.gleam",

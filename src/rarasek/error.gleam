@@ -27,6 +27,7 @@ pub type RarasekError {
   CannotCollectGleamSourceFiles(reason: simplifile.FileError)
   CannotReadGleamSourceFiles(reason: simplifile.FileError)
   CannotParseGleamSourceFiles(errors: List(SourceParseError))
+  CannotFindSelectedSourceFiles(patterns: List(String))
   CannotApplyMutation(path: String, line: Int, column: Int, mutation: String)
   CannotWriteMutatedSource(path: String, reason: simplifile.FileError)
   CannotRestoreSourceFile(path: String, reason: simplifile.FileError)
@@ -88,6 +89,14 @@ pub fn describe(error: RarasekError) -> String {
         |> string.join(with: "\n")
 
       "Could not parse the following Gleam source files:\n" <> details
+    }
+    CannotFindSelectedSourceFiles(patterns:) -> {
+      let details =
+        patterns
+        |> list.map(fn(pattern) { "  " <> pattern })
+        |> string.join(with: "\n")
+
+      "Could not find source files matching:\n" <> details
     }
     CannotApplyMutation(path:, line:, column:, mutation:) ->
       "Could not apply the mutation "
