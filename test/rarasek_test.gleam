@@ -1,7 +1,6 @@
 import filepath
 import fixtures
 import glance
-import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -9,7 +8,10 @@ import gleam/time/duration
 import gleeunit
 import rarasek
 import rarasek/config
-import rarasek/error as rarasek_error
+import rarasek/mutant.{
+  Add, Caught, IntKind, Missed, Mutant, ReplaceBinaryOperator, SourceFile,
+  Subtract, Timeout, Unviable,
+}
 import simplifile
 import temporary
 
@@ -88,122 +90,6 @@ pub fn filter_excluded_files_test() {
       exclude_globs: [],
     )
     == files
-}
-
-pub fn find_mutants_preserves_comments_before_operator_test() {
-  let source =
-    "pub fn add(a: Int, b: Int) -> Int {\n  a\n  // add the numbers\n  +  b\n}\n"
-
-  let assert Ok(mutants) =
-    rarasek.find_mutants(in: rarasek.SourceFile(
-      path: "src/add.gleam",
-      content: source,
-    ))
-
-  let assert [mutant, ..] = mutants
-  let assert Ok(mutated) = rarasek.apply(mutant, to: source)
-
-  assert mutated
-    == "pub fn add(a: Int, b: Int) -> Int {\n  a\n  // add the numbers\n  -  b\n}\n"
-}
-
-pub fn find_mutants_preserves_comments_after_operator_test() {
-  let source =
-    "pub fn add(a: Int, b: Int) -> Int {\n  a + // add the numbers\n    b\n}\n"
-
-  let assert Ok(mutants) =
-    rarasek.find_mutants(in: rarasek.SourceFile(
-      path: "src/add.gleam",
-      content: source,
-    ))
-
-  let assert [mutant, ..] = mutants
-  let assert Ok(mutated) = rarasek.apply(mutant, to: source)
-
-  assert mutated
-    == "pub fn add(a: Int, b: Int) -> Int {\n  a - // add the numbers\n    b\n}\n"
-}
-
-fn mutant_lines(source: String) -> List(Int) {
-  let assert Ok(mutants) =
-    rarasek.find_mutants(in: rarasek.SourceFile(
-      path: "src/example.gleam",
-      content: source,
-    ))
-
-  mutants
-  |> list.map(fn(mutant) {
-    let #(line, _) = rarasek.line_column(source, mutant.span.start)
-    line
-  })
-  |> list.unique
-  |> list.sort(int.compare)
-}
-
-pub fn find_mutants_ignores_function_with_directive_test() {
-  let source =
-    "// rarasek: ignore\n"
-    <> "pub fn ignored(a: Int, b: Int) -> Int {\n"
-    <> "  a + b\n"
-    <> "}\n"
-    <> "\n"
-    <> "pub fn kept(a: Int, b: Int) -> Int {\n"
-    <> "  a + b\n"
-    <> "}\n"
-
-  assert mutant_lines(source) == [7]
-}
-
-pub fn find_mutants_ignore_directive_skips_to_next_function_through_docs_test() {
-  let source =
-    "// rarasek: ignore covered elsewhere\n"
-    <> "\n"
-    <> "/// Documentation.\n"
-    <> "pub fn ignored(a: Int, b: Int) -> Int {\n"
-    <> "  a + b\n"
-    <> "}\n"
-    <> "\n"
-    <> "pub fn kept(a: Int, b: Int) -> Int {\n"
-    <> "  a * b\n"
-    <> "}\n"
-
-  assert mutant_lines(source) == [9]
-}
-
-pub fn find_mutants_ignore_directive_requires_keyword_boundary_test() {
-  let source =
-    "// rarasek: ignored\n"
-    <> "/// rarasek: ignore\n"
-    <> "//// rarasek: ignore\n"
-    <> "pub fn kept(a: Int, b: Int) -> Int {\n"
-    <> "  a + b\n"
-    <> "}\n"
-
-  assert mutant_lines(source) == [5]
-}
-
-pub fn find_mutants_does_not_treat_indented_directive_as_comment_test() {
-  let source =
-    "pub fn first(a: Int, b: Int) -> Int {\n"
-    <> "  // rarasek: ignore\n"
-    <> "  a + b\n"
-    <> "}\n"
-    <> "\n"
-    <> "pub fn second(a: Int, b: Int) -> Int {\n"
-    <> "  a * b\n"
-    <> "}\n"
-
-  assert mutant_lines(source) == [3, 7]
-}
-
-pub fn find_mutants_ignore_directive_without_function_after_is_noop_test() {
-  let source =
-    "pub fn kept(a: Int, b: Int) -> Int {\n"
-    <> "  a + b\n"
-    <> "}\n"
-    <> "// rarasek: ignore\n"
-
-  assert mutant_lines(source) == [2]
 }
 
 pub fn resolve_timeout_prefers_cli_over_config_test() {
@@ -467,136 +353,28 @@ pub fn e2e_missing_also_copy_path_exits_with_1_test() {
 
 pub fn exit_code_test() {
   let mutant =
-    rarasek.Mutant(
-      source_file: rarasek.SourceFile(
+    Mutant(
+      source_file: SourceFile(
         path: "src/example.gleam",
         content: "pub fn add(a, b) { a + b }",
       ),
       span: glance.Span(23, 24),
-      mutation: rarasek.ReplaceBinaryOperator(
-        from: rarasek.Add(rarasek.IntKind),
-        to: rarasek.Subtract(rarasek.IntKind),
-      ),
+      mutation: ReplaceBinaryOperator(from: Add(IntKind), to: Subtract(IntKind)),
     )
 
   assert rarasek.exit_code_for_outcomes([]) == 0
-  assert rarasek.exit_code_for_outcomes([rarasek.Caught(mutant)]) == 0
-  assert rarasek.exit_code_for_outcomes([rarasek.Unviable(mutant)]) == 0
-  assert rarasek.exit_code_for_outcomes([rarasek.Missed(mutant)]) == 2
-  assert rarasek.exit_code_for_outcomes([rarasek.Timeout(mutant)]) == 2
+  assert rarasek.exit_code_for_outcomes([Caught(mutant)]) == 0
+  assert rarasek.exit_code_for_outcomes([Unviable(mutant)]) == 0
+  assert rarasek.exit_code_for_outcomes([Missed(mutant)]) == 2
+  assert rarasek.exit_code_for_outcomes([Timeout(mutant)]) == 2
   assert rarasek.exit_code_for_outcomes([
-      rarasek.Caught(mutant),
-      rarasek.Missed(mutant),
+      Caught(mutant),
+      Missed(mutant),
     ])
     == 2
   assert rarasek.exit_code_for_outcomes([
-      rarasek.Caught(mutant),
-      rarasek.Timeout(mutant),
+      Caught(mutant),
+      Timeout(mutant),
     ])
     == 2
-}
-
-pub fn mutate_one_invalid_span_leaves_source_unchanged_test() {
-  use dir <- temporary.create(temporary.directory())
-  let source_path = filepath.join(dir, "source.gleam")
-  let source = "pub fn add(a, b) { a + b }\n"
-  let assert Ok(_) = simplifile.write(to: source_path, contents: source)
-
-  let mutant =
-    rarasek.Mutant(
-      source_file: rarasek.SourceFile(path: source_path, content: source),
-      span: glance.Span(100, 101),
-      mutation: rarasek.ReplaceBinaryOperator(
-        from: rarasek.Add(rarasek.IntKind),
-        to: rarasek.Subtract(rarasek.IntKind),
-      ),
-    )
-
-  let #(line, column) = rarasek.line_column(source, 100)
-  assert rarasek.mutate_one(dir, mutant, 3000)
-    == Error(rarasek_error.CannotApplyMutation(
-      path: source_path,
-      line:,
-      column:,
-      mutation: "replace + with -",
-    ))
-
-  let assert Ok(contents) = simplifile.read(source_path)
-  assert contents == source
-}
-
-pub fn mutate_one_write_failure_returns_error_test() {
-  use dir <- temporary.create(temporary.directory())
-  // A directory cannot be written as a source file.
-  let source_path = dir
-  let source = "pub fn add(a, b) { a + b }\n"
-
-  let mutant =
-    rarasek.Mutant(
-      source_file: rarasek.SourceFile(path: source_path, content: source),
-      span: glance.Span(23, 24),
-      mutation: rarasek.ReplaceBinaryOperator(
-        from: rarasek.Add(rarasek.IntKind),
-        to: rarasek.Subtract(rarasek.IntKind),
-      ),
-    )
-
-  let assert Error(rarasek_error.CannotWriteMutatedSource(path:, ..)) =
-    rarasek.mutate_one(dir, mutant, 3000)
-  assert path == source_path
-}
-
-pub fn mutate_one_times_out_and_restores_source_test() {
-  use root_dir <- fixtures.with_project("./fixtures/sanity_project")
-
-  let source_path = filepath.join(root_dir, "src/sanity.gleam")
-  let source =
-    "pub fn countdown(n: Int) -> Int {\n"
-    <> "  case n > 0 {\n"
-    <> "    True -> countdown(n - 1)\n"
-    <> "    False -> 0\n"
-    <> "  }\n"
-    <> "}\n"
-
-  let assert Ok(_) = simplifile.write(to: source_path, contents: source)
-
-  let assert Ok(_) =
-    simplifile.write(
-      to: filepath.join(root_dir, "test/sanity_test.gleam"),
-      contents: "import gleeunit\n"
-        <> "import sanity\n\n"
-        <> "pub fn main() -> Nil {\n"
-        <> "  gleeunit.main()\n"
-        <> "}\n\n"
-        <> "pub fn countdown_test() {\n"
-        <> "  sanity.countdown(10) == 0\n"
-        <> "}\n",
-    )
-
-  let assert Ok(mutants) =
-    rarasek.find_mutants(in: rarasek.SourceFile(
-      path: source_path,
-      content: source,
-    ))
-
-  let loop_mutants =
-    list.filter(mutants, fn(mutant) {
-      case mutant.mutation {
-        rarasek.ReplaceBinaryOperator(
-          from: rarasek.Subtract(rarasek.IntKind),
-          to: rarasek.Add(rarasek.IntKind),
-        ) -> True
-        _ -> False
-      }
-    })
-
-  let assert [mutant] = loop_mutants
-
-  let assert Ok(outcome) = rarasek.mutate_one(root_dir, mutant, 3000)
-
-  let assert rarasek.Timeout(timed_out_mutant) = outcome
-  assert timed_out_mutant == mutant
-
-  let assert Ok(restored) = simplifile.read(source_path)
-  assert restored == source
 }
